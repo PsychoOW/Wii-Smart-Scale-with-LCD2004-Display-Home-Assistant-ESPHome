@@ -1,0 +1,345 @@
+esphome:
+  name: wii-waage
+  friendly_name: Wii Waage
+  name_add_mac_suffix: false
+  on_boot:
+    priority: -100
+    then:
+      - delay: 500ms  # kurz warten bis GP
+      - lambda: |-
+          // Wenn Schalter offen beim Boot → sofort schlafen
+          if (gpio_get_level(GPIO_NUM_33) == 1) {
+            id(deep_sleep_mode).begin_sleep();
+          }
+      - script.execute: idle_sleep_timer
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+    sdkconfig_options:
+      CONFIG_BT_ENABLED: "y"
+      CONFIG_BLUEDROID_ENABLED: "y"
+      CONFIG_BT_CLASSIC_ENABLED: "y"
+      CONFIG_CLASSIC_BT_ENABLED: "y"
+      CONFIG_BTDM_CTRL_MODE_BR_EDR_ONLY: "y"
+      CONFIG_BTDM_CTRL_MODE_BLE_ONLY: "n"
+      CONFIG_BTDM_CTRL_MODE_BTDM: "n"
+      CONFIG_BT_BLE_ENABLED: "n"
+      CONFIG_BT_BLUEDROID_PINNED_TO_CORE_1: "y"
+      CONFIG_ESP_MAIN_TASK_STACK_SIZE: "8192"
+      CONFIG_ESP_TASK_WDT_TIMEOUT_S: "30"
+      CONFIG_BTDM_CTRL_MODEM_SLEEP: "n"
+
+# Enable logging
+logger:
+  level: DEBUG
+
+# Enable Home Assistant API
+api:
+  encryption:
+    key: xxx
+  on_client_connected:
+    then:
+      - lambda: |-
+          id(screen_on) = false;
+          id(mein_lcd).no_backlight();
+
+ota:
+  - platform: esphome
+    password: xxx
+
+# Allow provisioning Wi-Fi via serial
+#improv_serial:
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+#  min_auth_mode: 'WPA2'
+  power_save_mode: none    # ← Kein WiFi-Powersaving → stabilere Verbindung
+  fast_connect: true   
+
+deep_sleep:
+  id: deep_sleep_mode
+  wakeup_pin:
+    number: GPIO33
+    inverted: true
+    allow_other_uses: true
+
+#binary_sensor:
+#  - platform: gpio
+#    name: "Gas erkannt"
+#    pin:
+#      number: GPIO27
+#      mode: INPUT_PULLUP
+#      inverted: true
+#    device_class: gas
+#    filters:
+#      - delayed_on: 5s
+#      - delayed_off: 10s
+
+time:
+  - platform: homeassistant
+    id: ha_time
+ 
+# =========================
+# Globals
+# =========================
+globals:
+  - id: screen_on
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: current_page
+    type: int
+    restore_value: yes
+    initial_value: '1'
+  - id: messung_gespeichert
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+ 
+script:
+  - id: display_timeout
+    mode: restart
+    then:
+      - delay: 180s
+      - lambda: |-
+          id(screen_on) = false;
+          id(mein_lcd).no_backlight();
+ 
+  - id: idle_sleep_timer
+    mode: restart
+    then:
+      - delay: 300s
+      - deep_sleep.enter:   
+          id: deep_sleep_mode
+
+external_components:
+  - source:
+      type: local
+      path: components
+    components: [ wii_balance_board ]
+ 
+wii_balance_board:
+  id: board
+  standard_deviation: 0.3
+  weight:
+    name: "Balance Board Weight"
+    id: gewicht_sensor
+    state_class: measurement
+ 
+# Gewicht + Datum/Uhrzeit aus HA-Helpern
+sensor:
+  - platform: homeassistant
+    id: ha_gewicht
+    entity_id: input_number.waage_gewicht_1
+ 
+  - platform: homeassistant
+    id: wetter_temp
+    entity_id: weather.forecast_home
+    attribute: temperature
+ 
+  - platform: homeassistant
+    id: wetter_humidity
+    entity_id: weather.forecast_home
+    attribute: humidity
+ 
+  - platform: homeassistant
+    id: wetter_wind
+    entity_id: weather.forecast_home
+    attribute: wind_speed
+ 
+  - platform: homeassistant
+    id: wetter_pressure
+    entity_id: weather.forecast_home
+    attribute: pressure
+ 
+text_sensor:
+  - platform: homeassistant
+    id: wetter_zustand
+    entity_id: weather.forecast_home
+ 
+  - platform: homeassistant
+    id: ha_messung_zeit
+    entity_id: input_datetime.waage_letzte_messung
+ 
+# Display an nach Messung
+interval:
+  - interval: 2s
+    then:
+      - lambda: |-
+          if (!id(gewicht_sensor).has_state() || id(gewicht_sensor).state < 10) {
+            id(messung_gespeichert) = false;
+            return;
+          }
+          if (id(messung_gespeichert)) return;
+          id(messung_gespeichert) = true;
+          id(current_page) = 1;
+          id(screen_on) = true;
+          id(mein_lcd).backlight();
+          id(mein_lcd).update();
+          id(display_timeout).execute();
+ 
+binary_sensor:
+  - platform: gpio
+    pin:
+      number: GPIO12
+      mode: INPUT_PULLUP
+      inverted: true
+    name: "Seiten Knopf"
+    filters:
+      - delayed_on: 10ms
+      - delayed_off: 10ms
+    on_press:
+      then:
+        - lambda: |-
+            if (!id(screen_on)) {
+              id(screen_on) = true;
+              id(mein_lcd).backlight();
+              id(mein_lcd).update();
+            } else {
+              id(current_page) = (id(current_page) == 1) ? 2 : 1;
+              id(mein_lcd).update();
+            }
+            id(display_timeout).execute();
+        - script.execute: idle_sleep_timer  
+
+  - platform: gpio
+    pin:
+      number: GPIO33
+      mode: INPUT_PULLUP
+      inverted: true
+      allow_other_uses: true    # ← hier auch!
+    name: "Power Schalter"
+    on_release:
+      then:
+        - lambda: |-
+            id(screen_on) = false;
+            id(mein_lcd).no_backlight();
+        - deep_sleep.enter:
+            id: deep_sleep_mode
+
+
+button:
+  - platform: template
+    name: "Start Sync"
+    on_press:
+      then:
+        - lambda: 'id(board).sync(true);'
+  - platform: template
+    name: "Display an + Seite wechseln"
+    on_press:
+      then:
+        - lambda: |-
+            if (!id(screen_on)) {
+              id(screen_on) = true;
+              id(mein_lcd).backlight();
+              id(mein_lcd).update();
+            } else {
+              id(current_page) = (id(current_page) == 1) ? 2 : 1;
+              id(mein_lcd).update();
+            }
+            id(display_timeout).execute();
+        - script.execute: idle_sleep_timer
+  - platform: restart
+    name: "Waage Neustart"
+ 
+i2c:
+  sda: GPIO21
+  scl: GPIO22
+  scan: true
+ 
+display:
+  - platform: lcd_pcf8574
+    dimensions: 20x4
+    address: 0x27
+    id: mein_lcd
+    update_interval: never
+    lambda: |-
+      if (!id(screen_on)) return;
+ 
+      if (id(current_page) == 1) {
+        // Seite 1: Waage
+        // Zeile 1: Titel
+        it.print(0, 0, "   Letzte Messung   ");
+ 
+        // Zeile 2: Gewicht
+        char z2[21];
+        if (id(ha_gewicht).has_state() && id(ha_gewicht).state > 0) {
+          snprintf(z2, sizeof(z2), "Gewicht:    %5.1f kg", id(ha_gewicht).state);
+        } else {
+          snprintf(z2, sizeof(z2), "Gewicht:    --.-  kg");
+        }
+        it.print(0, 1, z2);
+ 
+        // Zeile 3+4: Datum und Uhrzeit aus input_datetime
+        // Format von HA: "2026-05-27 22:31:00"
+        if (id(ha_messung_zeit).has_state()) {
+          std::string dt = id(ha_messung_zeit).state;
+          // Datum: YYYY-MM-DD -> DD.MM.YYYY
+          char z3[21];
+          if (dt.size() >= 10) {
+            snprintf(z3, sizeof(z3), "Datum:    %s.%s.%s ",
+                     dt.substr(8, 2).c_str(),
+                     dt.substr(5, 2).c_str(),
+                     dt.substr(0, 4).c_str());
+          } else {
+            snprintf(z3, sizeof(z3), "Datum:    --.--.----");
+          }
+          it.print(0, 2, z3);
+ 
+          // Uhrzeit: HH:MM
+          char z4[21];
+          if (dt.size() >= 16) {
+            snprintf(z4, sizeof(z4), "Uhrzeit:       %s",
+                     dt.substr(11, 5).c_str());
+          } else {
+            snprintf(z4, sizeof(z4), "Uhrzeit:       --:--");
+          }
+          it.print(0, 3, z4);
+        } else {
+          it.print(0, 2, "Datum:    --.--.----");
+          it.print(0, 3, "Uhrzeit:       --:--");
+        }
+ 
+      } else {
+        // Seite 2: Wetter
+        char z1[21];
+        if (id(wetter_zustand).has_state() && id(wetter_temp).has_state()) {
+          snprintf(z1, sizeof(z1), "%-13s%    4.1fC",
+                   id(wetter_zustand).state.substr(0, 13).c_str(),
+                   id(wetter_temp).state);
+        } else {
+          snprintf(z1, sizeof(z1), "Wetter laedt...     ");
+        }
+        it.print(0, 0, z1);
+ 
+        char z2[21];
+        if (id(wetter_humidity).has_state()) {
+          snprintf(z2, sizeof(z2), "Luftfeuchte:   %3.0f %%",
+                   id(wetter_humidity).state);
+        } else {
+          snprintf(z2, sizeof(z2), "                    ");
+        }
+        it.print(0, 1, z2);
+ 
+        char z3[21];
+        if (id(wetter_wind).has_state()) {
+          snprintf(z3, sizeof(z3), "Wind:      %4.1f km/h",
+                   id(wetter_wind).state);
+        } else {
+          snprintf(z3, sizeof(z3), "                    ");
+        }
+        it.print(0, 2, z3);
+ 
+        char z4[21];
+        if (id(wetter_pressure).has_state()) {
+          snprintf(z4, sizeof(z4), "Druck:      %4.0f hPa",
+                   id(wetter_pressure).state);
+        } else {
+          snprintf(z4, sizeof(z4), "                    ");
+        }
+        it.print(0, 3, z4);
+      }
+# zeile 253    4 leerzeilen ursprünglich keine %-13s%4.1fC
