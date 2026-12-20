@@ -1,0 +1,11 @@
+# Python
+__pycache__/
+*.pyc
+
+# ESPHome build output
+.esphome/
+.pioenvs/
+.piolibdeps/
+
+# Real credentials never go into the repo
+secrets.yaml
