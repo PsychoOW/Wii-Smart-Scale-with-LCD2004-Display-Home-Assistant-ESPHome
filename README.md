@@ -138,7 +138,13 @@ Dieses Projekt baut auf der Arbeit anderer auf. Vielen Dank dafür!
 - Die Komponente `wii_balance_board` stammt ursprünglich von **Michael Mortensen (gulrotkake)**: [gulrotkake/esphome, Branch `balance-board`](https://github.com/gulrotkake/esphome/tree/balance-board/esphome/components/wii_balance_board). Dort gibt es auch eine ausführlichere Anleitung: [tightloop.io](https://tightloop.io/homeassistant+balanceboard/index.html).
 - Der Wiimote-Bluetooth-Code geht zurück auf [takeru/Wiimote](https://github.com/takeru/Wiimote), erweitert in [gulrotkake/esp32_wiimote](https://github.com/gulrotkake/esp32_wiimote).
 
-**Meine Änderungen** gegenüber dem Original: Betrieb mit ESP-IDF statt Arduino, Kompatibilität mit ESPHome ab 2026.2.0 (`bt` wird explizit eingebunden), automatischer Neustart nach der Messung, Aufbau als lokale/externe Komponente und eine fertige Beispielkonfiguration mit LCD2004, Tastern und Deep Sleep.
+**Meine Änderungen** gegenüber dem Original (Stand: Branch `balance-board`, letzter Commit 24.01.2026):
+
+- **ESP-IDF statt Arduino:** Bluetooth-Controller-Init über die ESP-IDF-API (`esp_bt.h`, `esp_bt_main.h`), Logging und GPIO über ESP-IDF statt `esp32-hal-*` bzw. `pinMode`/`digitalWrite`.
+- **ESPHome ab 2026.2.0:** `bt` wird in `__init__.py` explizit als IDF-Komponente angefordert.
+- **Gewicht sofort veröffentlichen** (zusammen mit Batterie und Temperaturen), sobald der Messwert stabil ist, statt erst beim Trennen der Verbindung.
+- **Automatischer Neustart** kurz nach der Messung bzw. nach dem Trennen, ausgelöst aus `loop()` und nicht aus dem Bluetooth-Callback, weil der ESP sonst abstürzt.
+- **Ordnerstruktur** als externe Komponente (`components/`) und eine fertige Beispielkonfiguration (`wii-waage.yaml`) mit LCD2004, Tastern und Deep Sleep.
 
 ### Lizenz
 
@@ -280,7 +286,13 @@ This project builds on the work of others. Many thanks!
 - The `wii_balance_board` component was originally written by **Michael Mortensen (gulrotkake)**: [gulrotkake/esphome, branch `balance-board`](https://github.com/gulrotkake/esphome/tree/balance-board/esphome/components/wii_balance_board). There is also a more detailed guide at [tightloop.io](https://tightloop.io/homeassistant+balanceboard/index.html).
 - The Wiimote Bluetooth code goes back to [takeru/Wiimote](https://github.com/takeru/Wiimote), extended in [gulrotkake/esp32_wiimote](https://github.com/gulrotkake/esp32_wiimote).
 
-**My changes** compared to the original: runs on ESP-IDF instead of Arduino, compatibility with ESPHome 2026.2.0 and later (`bt` is requested explicitly), automatic restart after a measurement, layout as a local/external component, and a ready-made example configuration with LCD2004, buttons and deep sleep.
+**My changes** compared to the original (state: branch `balance-board`, last commit 24 Jan 2026):
+
+- **ESP-IDF instead of Arduino:** Bluetooth controller init via the ESP-IDF API (`esp_bt.h`, `esp_bt_main.h`), logging and GPIO via ESP-IDF instead of `esp32-hal-*` and `pinMode`/`digitalWrite`.
+- **ESPHome 2026.2.0 and later:** `bt` is requested explicitly as an IDF component in `__init__.py`.
+- **Publish the weight immediately** (together with battery and temperatures) as soon as the reading is stable, instead of only when the connection is closed.
+- **Automatic restart** shortly after the measurement or after the disconnect, triggered from `loop()` and not from the Bluetooth callback, because the ESP crashes otherwise.
+- **Folder layout** as an external component (`components/`) and a ready-made example configuration (`wii-waage.yaml`) with LCD2004, buttons and deep sleep.
 
 ### License
 
