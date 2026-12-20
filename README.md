@@ -131,9 +131,18 @@ wii_balance_board:
 
 Ideen, Bugs, Verbesserungen? Gerne als Issue oder Pull Request. Besonders interessant: die Ursache für den Crash ohne Neustart.
 
-### Herkunft / Lizenz
+### Herkunft / Danksagung
 
-*(TODO: Hier die Quelle des ursprünglichen Bluetooth-/Wiimote-Codes und die Lizenz ergänzen, bevor das Repo öffentlich wird.)*
+Dieses Projekt baut auf der Arbeit anderer auf. Vielen Dank dafür!
+
+- Die Komponente `wii_balance_board` stammt ursprünglich von **Michael Mortensen (gulrotkake)**: [gulrotkake/esphome, Branch `balance-board`](https://github.com/gulrotkake/esphome/tree/balance-board/esphome/components/wii_balance_board). Dort gibt es auch eine ausführlichere Anleitung: [tightloop.io](https://tightloop.io/homeassistant+balanceboard/index.html).
+- Der Wiimote-Bluetooth-Code geht zurück auf [takeru/Wiimote](https://github.com/takeru/Wiimote), erweitert in [gulrotkake/esp32_wiimote](https://github.com/gulrotkake/esp32_wiimote).
+
+**Meine Änderungen** gegenüber dem Original: Betrieb mit ESP-IDF statt Arduino, Kompatibilität mit ESPHome ab 2026.2.0 (`bt` wird explizit eingebunden), automatischer Neustart nach der Messung, Aufbau als lokale/externe Komponente und eine fertige Beispielkonfiguration mit LCD2004, Tastern und Deep Sleep.
+
+### Lizenz
+
+Wie im ESPHome-Projekt, in dem das Original liegt: **C/C++-Dateien (`.cpp`, `.h`) unter GPLv3**, **Python-Code und alles Übrige unter MIT**. Details in der Datei [`LICENSE`](LICENSE).
 
 ---
 
@@ -264,6 +273,15 @@ wii_balance_board:
 
 Ideas, bugs, improvements? Issues and pull requests are welcome. Especially interesting: the root cause of the crash without the restart.
 
-### Origin / License
+### Origin / Credits
 
-*(TODO: add the source of the original Bluetooth/Wiimote code and the license here before making the repo public.)*
+This project builds on the work of others. Many thanks!
+
+- The `wii_balance_board` component was originally written by **Michael Mortensen (gulrotkake)**: [gulrotkake/esphome, branch `balance-board`](https://github.com/gulrotkake/esphome/tree/balance-board/esphome/components/wii_balance_board). There is also a more detailed guide at [tightloop.io](https://tightloop.io/homeassistant+balanceboard/index.html).
+- The Wiimote Bluetooth code goes back to [takeru/Wiimote](https://github.com/takeru/Wiimote), extended in [gulrotkake/esp32_wiimote](https://github.com/gulrotkake/esp32_wiimote).
+
+**My changes** compared to the original: runs on ESP-IDF instead of Arduino, compatibility with ESPHome 2026.2.0 and later (`bt` is requested explicitly), automatic restart after a measurement, layout as a local/external component, and a ready-made example configuration with LCD2004, buttons and deep sleep.
+
+### License
+
+As in the ESPHome project that hosts the original: **C/C++ files (`.cpp`, `.h`) under GPLv3**, **Python code and everything else under MIT**. See the [`LICENSE`](LICENSE) file for details.
