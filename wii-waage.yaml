@@ -38,7 +38,7 @@ logger:
 # Enable Home Assistant API
 api:
   encryption:
-    key: xxx
+    key: !secret api_encryption_key
   on_client_connected:
     then:
       - lambda: |-
@@ -47,7 +47,7 @@ api:
 
 ota:
   - platform: esphome
-    password: xxx
+    password: !secret ota_password
 
 # Allow provisioning Wi-Fi via serial
 #improv_serial:
@@ -115,11 +115,18 @@ script:
       - deep_sleep.enter:   
           id: deep_sleep_mode
 
+# Komponente direkt aus GitHub laden, kein manuelles Kopieren nötig.
+# Component is loaded straight from GitHub, no manual copying needed.
+# Für eine feste Version den Tag nehmen / pin a release with the tag: @v1.0.1
+# Für den neuesten Stand / latest development state: @main
 external_components:
-  - source:
-      type: local
-      path: components
+  - source: github://PsychoOW/Wii-Smart-Scale-with-LCD2004-Display-Home-Assistant-ESPHome@v1.0.1
     components: [ wii_balance_board ]
+    # Lokale Kopie statt GitHub (z.B. zum Entwickeln) / local copy instead:
+    # - source:
+    #     type: local
+    #     path: components
+    #   components: [ wii_balance_board ]
  
 wii_balance_board:
   id: board

@@ -1,0 +1,58 @@
+# Minimal example: only the Wii Balance Board, no display, no buttons, no deep sleep.
+# Minimalbeispiel: nur die Wii Balance Board, ohne Display, Taster und Deep Sleep.
+#
+# Needs a classic ESP32 (Bluetooth BR/EDR) and ESP-IDF, see README.
+# Braucht einen klassischen ESP32 (Bluetooth BR/EDR) und ESP-IDF, siehe README.
+
+esphome:
+  name: wii-waage-minimal
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+    sdkconfig_options:
+      CONFIG_BT_ENABLED: "y"
+      CONFIG_BLUEDROID_ENABLED: "y"
+      CONFIG_BT_CLASSIC_ENABLED: "y"
+      CONFIG_CLASSIC_BT_ENABLED: "y"
+      CONFIG_BTDM_CTRL_MODE_BR_EDR_ONLY: "y"
+      CONFIG_BTDM_CTRL_MODE_BLE_ONLY: "n"
+      CONFIG_BTDM_CTRL_MODE_BTDM: "n"
+      CONFIG_BT_BLE_ENABLED: "n"
+      CONFIG_BT_BLUEDROID_PINNED_TO_CORE_1: "y"
+      CONFIG_ESP_MAIN_TASK_STACK_SIZE: "8192"
+      CONFIG_ESP_TASK_WDT_TIMEOUT_S: "30"
+      CONFIG_BTDM_CTRL_MODEM_SLEEP: "n"
+
+logger:
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  power_save_mode: none
+
+external_components:
+  - source: github://PsychoOW/Wii-Smart-Scale-with-LCD2004-Display-Home-Assistant-ESPHome@v1.0.1
+    components: [ wii_balance_board ]
+
+wii_balance_board:
+  id: board
+  standard_deviation: 0.3
+
+# Needed once for pairing: press this button, then the red SYNC button on the board.
+# Wird einmalig zum Koppeln gebraucht: Button drücken, dann die rote SYNC-Taste am Board.
+button:
+  - platform: template
+    name: "Start Sync"
+    on_press:
+      then:
+        - lambda: 'id(board).sync(true);'

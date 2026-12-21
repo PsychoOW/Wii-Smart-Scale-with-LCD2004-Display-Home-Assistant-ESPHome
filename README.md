@@ -1,5 +1,7 @@
 # Wii Smart Scale – ESP32 + ESPHome + Home Assistant
 
+[![Build](https://github.com/PsychoOW/Wii-Smart-Scale-with-LCD2004-Display-Home-Assistant-ESPHome/actions/workflows/build.yml/badge.svg)](https://github.com/PsychoOW/Wii-Smart-Scale-with-LCD2004-Display-Home-Assistant-ESPHome/actions/workflows/build.yml)
+
 🇩🇪 [Deutsch](#-deutsch) · 🇬🇧 [English](#-english)
 
 ---
@@ -59,7 +61,19 @@ Beobachtung aus der Praxis: Ohne Neustart stürzt der ESP nach dem Trennen der V
 
 ### Einrichtung
 
-1. **Dateien holen (aktuell händisch).** Den Ordner `components/` aus diesem Repo neben deine ESPHome-Datei kopieren (bei Home Assistant: nach `/config/esphome/components/`) und lokal einbinden:
+1. **Komponente einbinden:** Kein Kopieren nötig. ESPHome lädt die Komponente beim Kompilieren selbst aus GitHub. In deiner ESPHome-Datei:
+
+   ```yaml
+   external_components:
+     - source: github://PsychoOW/Wii-Smart-Scale-with-LCD2004-Display-Home-Assistant-ESPHome@v1.0.1
+       components: [ wii_balance_board ]
+   ```
+
+   `@v1.0.1` ist die feste Version (empfohlen). Mit `@main` bekommst du immer den neuesten Stand. Updates: Version ändern, neu kompilieren und flashen.
+
+   <details><summary>Alternative: Dateien lokal kopieren (offline / zum Entwickeln)</summary>
+
+   Den Ordner `components/` aus diesem Repo neben deine ESPHome-Datei kopieren (bei Home Assistant: nach `/config/esphome/components/`) und einbinden:
 
    ```yaml
    external_components:
@@ -68,10 +82,13 @@ Beobachtung aus der Praxis: Ohne Neustart stürzt der ESP nach dem Trennen der V
          path: components
        components: [ wii_balance_board ]
    ```
+   </details>
 
-   Das ist der Stand von Version 1.0.0 und der Weg, der bei mir läuft. Geplant ist, dass das Kopieren wegfällt und die Komponente direkt aus GitHub per `github://PsychoOW/Wii-Smart-Scale-with-LCD2004-Display-Home-Assistant-ESPHome` geladen wird. Das habe ich noch **nicht getestet**.
+2. **Konfiguration anpassen:** Als Ausgangspunkt gibt es zwei Dateien:
+   - [`wii-waage.yaml`](wii-waage.yaml): meine komplette Konfiguration (LCD, Taster, Deep Sleep, Wetterseite)
+   - [`examples/minimal.yaml`](examples/minimal.yaml): nur die Waage, ohne Display und Taster
 
-2. **Konfiguration anpassen:** `wii-waage.yaml` ist meine komplette Konfiguration. Die `xxx` bei `api: encryption: key` und `ota: password` durch eigene Werte ersetzen. WLAN-Daten kommen in die `secrets.yaml` (Vorlage: `secrets.example.yaml`).
+   Zugangsdaten stehen nicht in der Datei, sondern in deiner `secrets.yaml`. Vorlage: [`secrets.example.yaml`](secrets.example.yaml). Den API-Schlüssel erzeugst du mit `openssl rand -base64 32`.
 3. **Wichtig: nur ESP-IDF.** Die Komponente funktioniert nur mit `framework: type: esp-idf` und den Bluetooth-`sdkconfig_options` aus der Beispieldatei. Ab ESPHome 2026.2.0 werden ungenutzte IDF-Komponenten nicht mehr mitgebaut. Die Komponente fordert deshalb `bt` in `__init__.py` selbst an (bei älteren Versionen wird das ignoriert).
 4. **Home-Assistant-Helfer anlegen** (für die Anzeige der letzten Messung):
    - `input_number.waage_gewicht_1`
@@ -138,7 +155,8 @@ Dieses Projekt baut auf der Arbeit anderer auf. Vielen Dank dafür!
 - **ESPHome ab 2026.2.0:** `bt` wird in `__init__.py` explizit als IDF-Komponente angefordert.
 - **Gewicht sofort veröffentlichen** (zusammen mit Batterie und Temperaturen), sobald der Messwert stabil ist, statt erst beim Trennen der Verbindung.
 - **Automatischer Neustart** kurz nach der Messung bzw. nach dem Trennen, ausgelöst aus `loop()` und nicht aus dem Bluetooth-Callback, weil der ESP sonst abstürzt.
-- **Ordnerstruktur** als externe Komponente (`components/`) und eine fertige Beispielkonfiguration (`wii-waage.yaml`) mit LCD2004, Tastern und Deep Sleep.
+- **`button` wird automatisch geladen**, weil `wii_balance_board.h` den Button-Header einbindet. Ohne das bricht eine Konfiguration ohne eigene Buttons beim Kompilieren ab.
+- **Direkt aus GitHub nutzbar** (`external_components` mit `github://`), mit Beispielconfigs (`wii-waage.yaml`, `examples/minimal.yaml`) und einem automatischen Build-Test, der die Beispiele regelmäßig gegen die neueste ESPHome-Version kompiliert.
 
 ### Lizenz
 
@@ -201,7 +219,19 @@ Observed in practice: without a restart the ESP crashes after the board disconne
 
 ### Setup
 
-1. **Get the files (manual for now).** Copy the `components/` folder from this repo next to your ESPHome file (on Home Assistant: to `/config/esphome/components/`) and use it locally:
+1. **Add the component:** No copying needed. ESPHome fetches the component from GitHub when compiling. In your ESPHome file:
+
+   ```yaml
+   external_components:
+     - source: github://PsychoOW/Wii-Smart-Scale-with-LCD2004-Display-Home-Assistant-ESPHome@v1.0.1
+       components: [ wii_balance_board ]
+   ```
+
+   `@v1.0.1` pins a fixed version (recommended). With `@main` you always get the latest state. To update: change the version, recompile and flash.
+
+   <details><summary>Alternative: copy the files locally (offline / for development)</summary>
+
+   Copy the `components/` folder from this repo next to your ESPHome file (on Home Assistant: to `/config/esphome/components/`) and use it like this:
 
    ```yaml
    external_components:
@@ -210,10 +240,13 @@ Observed in practice: without a restart the ESP crashes after the board disconne
          path: components
        components: [ wii_balance_board ]
    ```
+   </details>
 
-   This is the state of version 1.0.0 and the way that works for me. The plan is to drop the copying and load the component straight from GitHub via `github://PsychoOW/Wii-Smart-Scale-with-LCD2004-Display-Home-Assistant-ESPHome`. I have **not tested** that yet.
+2. **Adjust the configuration:** Two files to start from:
+   - [`wii-waage.yaml`](wii-waage.yaml): my complete configuration (LCD, buttons, deep sleep, weather page)
+   - [`examples/minimal.yaml`](examples/minimal.yaml): just the scale, no display or buttons
 
-2. **Adjust the configuration:** `wii-waage.yaml` is my complete config. Replace the `xxx` values for `api: encryption: key` and `ota: password` with your own. Wi-Fi credentials go into `secrets.yaml` (template: `secrets.example.yaml`).
+   Credentials are not in the file but in your `secrets.yaml`. Template: [`secrets.example.yaml`](secrets.example.yaml). Generate the API key with `openssl rand -base64 32`.
 3. **Important: ESP-IDF only.** The component only works with `framework: type: esp-idf` and the Bluetooth `sdkconfig_options` from the example file. Since ESPHome 2026.2.0, unused IDF components are no longer built by default. The component therefore requests `bt` itself in `__init__.py` (ignored on older versions).
 4. **Create the Home Assistant helpers** (for showing the last measurement):
    - `input_number.waage_gewicht_1`
@@ -280,7 +313,8 @@ This project builds on the work of others. Many thanks!
 - **ESPHome 2026.2.0 and later:** `bt` is requested explicitly as an IDF component in `__init__.py`.
 - **Publish the weight immediately** (together with battery and temperatures) as soon as the reading is stable, instead of only when the connection is closed.
 - **Automatic restart** shortly after the measurement or after the disconnect, triggered from `loop()` and not from the Bluetooth callback, because the ESP crashes otherwise.
-- **Folder layout** as an external component (`components/`) and a ready-made example configuration (`wii-waage.yaml`) with LCD2004, buttons and deep sleep.
+- **`button` is loaded automatically**, because `wii_balance_board.h` includes the button header. Without it, a configuration without any buttons fails to compile.
+- **Usable straight from GitHub** (`external_components` with `github://`), with example configs (`wii-waage.yaml`, `examples/minimal.yaml`) and an automatic build test that regularly compiles the examples against the newest ESPHome version.
 
 ### License
 

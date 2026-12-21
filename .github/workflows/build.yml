@@ -1,0 +1,72 @@
+name: Build
+
+# Compiles the example configs against the newest ESPHome release (and the beta)
+# so that breaking changes in ESPHome / ESP-IDF show up here and not on your desk.
+# Kompiliert die Beispielconfigs gegen die neueste ESPHome-Version (und die Beta),
+# damit Änderungen in ESPHome / ESP-IDF hier auffallen.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 5 * * 1" # every Monday, 05:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    name: ${{ matrix.config }} (ESPHome ${{ matrix.esphome }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        esphome: [stable, beta]
+        config: [wii-waage.yaml, examples/minimal.yaml]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install ESPHome (${{ matrix.esphome }})
+        run: |
+          python -m pip install --upgrade pip
+          if [ "${{ matrix.esphome }}" = "beta" ]; then
+            pip install --pre esphome
+          else
+            pip install esphome
+          fi
+          esphome version
+
+      - name: Prepare CI config (use the checked-out component, dummy secrets)
+        run: |
+          python - <<'EOF'
+          import base64, os, re
+
+          src = open("${{ matrix.config }}", encoding="utf-8").read()
+
+          # Use the component from this checkout instead of downloading a release
+          pattern = r"- source: github://\S+"
+          assert re.search(pattern, src), "github:// source not found in config"
+          src = re.sub(pattern, "- source:\n      type: local\n      path: components\n   ", src, count=1)
+          open("ci.yaml", "w", encoding="utf-8").write(src)
+
+          open("secrets.yaml", "w", encoding="utf-8").write(
+              'wifi_ssid: "ci"\n'
+              'wifi_password: "ci-password-123"\n'
+              'api_encryption_key: "%s"\n'
+              'ota_password: "ci-ota-password"\n' % base64.b64encode(os.urandom(32)).decode()
+          )
+          EOF
+
+      - name: Validate config
+        run: esphome config ci.yaml
+
+      - name: Compile
+        run: esphome compile ci.yaml

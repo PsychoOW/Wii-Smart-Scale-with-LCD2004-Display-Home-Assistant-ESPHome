@@ -19,7 +19,8 @@ from esphome.const import (
 )
 
 DEPENDENCIES = ["binary_sensor", "sensor"]
-AUTO_LOAD = ["binary_sensor", "sensor"]
+# wii_balance_board.h includes esphome/components/button/button.h
+AUTO_LOAD = ["binary_sensor", "sensor", "button"]
 
 CONF_SYNCING = "syncing"
 CONF_WEIGHT = "weight"
