@@ -45,7 +45,7 @@ Beobachtung aus der Praxis: Ohne Neustart stürzt der ESP nach dem Trennen der V
 | 1× **rastender Taster** (Push-Button mit Einrasten) | Power-Schalter |
 | 1× **6-mm-Taster** (Standard-Tactile-Switch) | Seiten-/Display-Taster |
 | Optional: LED + Vorwiderstand | Sync-Anzeige (`led_pin`) |
-| Stromversorgung | *(TODO: ergänzen, wie der ESP versorgt wird)* |
+| Stromversorgung | USB-Netzteil 5 V / 1 A (bei mir ein altes IKEA-Netzteil, wird nicht mehr verkauft) und ein USB-Kabel |
 
 ### Verdrahtung
 
@@ -59,7 +59,7 @@ Beobachtung aus der Praxis: Ohne Neustart stürzt der ESP nach dem Trennen der V
 
 ### Einrichtung
 
-1. **Dateien holen.** Entweder diesen Ordner `components/` neben deine ESPHome-Datei legen und lokal einbinden:
+1. **Dateien holen (aktuell händisch).** Den Ordner `components/` aus diesem Repo neben deine ESPHome-Datei kopieren (bei Home Assistant: nach `/config/esphome/components/`) und lokal einbinden:
 
    ```yaml
    external_components:
@@ -69,13 +69,7 @@ Beobachtung aus der Praxis: Ohne Neustart stürzt der ESP nach dem Trennen der V
        components: [ wii_balance_board ]
    ```
 
-   Oder direkt aus GitHub (das Repo muss dafür öffentlich sein):
-
-   ```yaml
-   external_components:
-     - source: github://PsychoOW/Wii-Smart-Scale-with-LCD2004-Display-Home-Assistant-ESPHome
-       components: [ wii_balance_board ]
-   ```
+   Das ist der Stand von Version 1.0.0 und der Weg, der bei mir läuft. Geplant ist, dass das Kopieren wegfällt und die Komponente direkt aus GitHub per `github://PsychoOW/Wii-Smart-Scale-with-LCD2004-Display-Home-Assistant-ESPHome` geladen wird. Das habe ich noch **nicht getestet**.
 
 2. **Konfiguration anpassen:** `wii-waage.yaml` ist meine komplette Konfiguration. Die `xxx` bei `api: encryption: key` und `ota: password` durch eigene Werte ersetzen. WLAN-Daten kommen in die `secrets.yaml` (Vorlage: `secrets.example.yaml`).
 3. **Wichtig: nur ESP-IDF.** Die Komponente funktioniert nur mit `framework: type: esp-idf` und den Bluetooth-`sdkconfig_options` aus der Beispieldatei. Ab ESPHome 2026.2.0 werden ungenutzte IDF-Komponenten nicht mehr mitgebaut. Die Komponente fordert deshalb `bt` in `__init__.py` selbst an (bei älteren Versionen wird das ignoriert).
@@ -193,7 +187,7 @@ Observed in practice: without a restart the ESP crashes after the board disconne
 | 1× **latching push button** | power switch |
 | 1× **6 mm tactile button** (standard tact switch) | page / display button |
 | Optional: LED + series resistor | sync indicator (`led_pin`) |
-| Power supply | *(TODO: add how the ESP is powered)* |
+| Power supply | USB power adapter 5 V / 1 A (mine is an old IKEA one that is no longer sold) and a USB cable |
 
 ### Wiring
 
@@ -207,7 +201,7 @@ Observed in practice: without a restart the ESP crashes after the board disconne
 
 ### Setup
 
-1. **Get the files.** Either put the `components/` folder next to your ESPHome file and use it locally:
+1. **Get the files (manual for now).** Copy the `components/` folder from this repo next to your ESPHome file (on Home Assistant: to `/config/esphome/components/`) and use it locally:
 
    ```yaml
    external_components:
@@ -217,13 +211,7 @@ Observed in practice: without a restart the ESP crashes after the board disconne
        components: [ wii_balance_board ]
    ```
 
-   Or straight from GitHub (the repo has to be public for that):
-
-   ```yaml
-   external_components:
-     - source: github://PsychoOW/Wii-Smart-Scale-with-LCD2004-Display-Home-Assistant-ESPHome
-       components: [ wii_balance_board ]
-   ```
+   This is the state of version 1.0.0 and the way that works for me. The plan is to drop the copying and load the component straight from GitHub via `github://PsychoOW/Wii-Smart-Scale-with-LCD2004-Display-Home-Assistant-ESPHome`. I have **not tested** that yet.
 
 2. **Adjust the configuration:** `wii-waage.yaml` is my complete config. Replace the `xxx` values for `api: encryption: key` and `ota: password` with your own. Wi-Fi credentials go into `secrets.yaml` (template: `secrets.example.yaml`).
 3. **Important: ESP-IDF only.** The component only works with `framework: type: esp-idf` and the Bluetooth `sdkconfig_options` from the example file. Since ESPHome 2026.2.0, unused IDF components are no longer built by default. The component therefore requests `bt` itself in `__init__.py` (ignored on older versions).
