@@ -19,8 +19,7 @@ from esphome.const import (
 )
 
 DEPENDENCIES = ["binary_sensor", "sensor"]
-# wii_balance_board.h includes esphome/components/button/button.h
-AUTO_LOAD = ["binary_sensor", "sensor", "button"]
+AUTO_LOAD = ["binary_sensor", "sensor"]
 
 CONF_SYNCING = "syncing"
 CONF_WEIGHT = "weight"
@@ -28,6 +27,8 @@ CONF_TEMPERATURE = "temperature_sensor"
 CONF_REF_TEMPERATURE = "reference_temperature_sensor"
 CONF_STDDEV = "standard_deviation"
 CONF_LED_PIN = "led_pin"
+CONF_RESTART_AFTER_MEASUREMENT = "restart_after_measurement"
+CONF_RESTORE_LAST_VALUES = "restore_last_values"
 
 wii_balance_board_ns = cg.esphome_ns.namespace("wii_balance_board")
 WiiBalanceBoard = wii_balance_board_ns.class_("WiiBalanceBoard", cg.Component)
@@ -93,6 +94,10 @@ CONFIG_SCHEMA = cv.Schema(
             icon=ICON_BLUETOOTH,
         ),
         cv.Optional(CONF_STDDEV, default=0.4): cv.float_range(0, 5),
+        # Restart the ESP after each measurement (the workaround for the crash after weighing).
+        cv.Optional(CONF_RESTART_AFTER_MEASUREMENT, default=True): cv.boolean,
+        # Keep the last weight/temperature/battery values across restarts (instead of "unknown" in HA).
+        cv.Optional(CONF_RESTORE_LAST_VALUES, default=True): cv.boolean,
     }
 )
 
@@ -128,8 +133,7 @@ async def to_code(config):
     syncing = await binary_sensor.new_binary_sensor(config.get(CONF_SYNCING))
     cg.add(var.set_syncing(syncing))
 
-    if led_pin := config.get(CONF_LED_PIN):
-        cg.add(var.set_led_pin(led_pin))
-
-    if stddev := config.get(CONF_STDDEV):
-        cg.add(var.set_stddev(stddev))
+    cg.add(var.set_led_pin(config[CONF_LED_PIN]))
+    cg.add(var.set_stddev(config[CONF_STDDEV]))
+    cg.add(var.set_restart_after_measurement(config[CONF_RESTART_AFTER_MEASUREMENT]))
+    cg.add(var.set_restore_last_values(config[CONF_RESTORE_LAST_VALUES]))

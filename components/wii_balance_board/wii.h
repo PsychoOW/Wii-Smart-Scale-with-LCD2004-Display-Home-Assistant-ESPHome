@@ -15,10 +15,10 @@ struct BalanceBoardDisconnected {
 
 struct BalanceBoardData {
   uint16_t handle;
-  uint16_t tr;
-  uint16_t br;
-  uint16_t tl;
-  uint16_t bl;
+  uint32_t tr;  // grams per corner (uint16_t overflowed above 65 kg per corner)
+  uint32_t br;
+  uint32_t tl;
+  uint32_t bl;
   uint8_t referenceTemperature;
   uint8_t temperature;
   uint8_t batteryLevel;

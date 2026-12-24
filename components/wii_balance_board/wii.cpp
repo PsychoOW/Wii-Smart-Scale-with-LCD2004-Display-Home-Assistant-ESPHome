@@ -14,12 +14,12 @@ class Wii::BalanceBoard {
   Bluetooth *bt;
   int queryState;
   uint16_t handle;
-  std::array<uint16_t, 12> calibration;
+  std::array<uint16_t, 12> calibration{};
 
   uint8_t referenceTemperature{0};
 
  public:
-  BalanceBoard(Bluetooth *bt, uint16_t handle) : bt(bt), handle(handle), queryState(0) {}
+  BalanceBoard(Bluetooth *bt, uint16_t handle) : bt(bt), queryState(0), handle(handle) {}
 
   void setLeds(Bluetooth *bt, uint16_t handle, const std::bitset<4> &bits) {
     uint8_t ledData[] = {
@@ -95,6 +95,10 @@ class Wii::BalanceBoard {
   }
 
   void readCalibrationData(uint8_t *data, size_t len) {
+    // Every report we parse here is at least 6 bytes; memory read replies (0x21) are always 23 bytes.
+    if (len < 6) {
+      return;
+    }
     switch (queryState) {
       case 0:
         if (data[1] == 0x20 && data[4] & 0x02) {
@@ -123,7 +127,7 @@ class Wii::BalanceBoard {
         }
         break;
       case 3:
-        if (data[1] == 0x21) {
+        if (data[1] == 0x21 && len >= 23) {
           // Wii Balance Board
           if (memcmp(data + 5, (const uint8_t[]){0x00, 0xFA, 0x00, 0x00, 0xA4, 0x20, 0x04, 0x02}, 8) == 0) {
             read_memory(handle, 0x04, 0xA40024, 16);  // read calibration 0 kg and 17kg
@@ -134,6 +138,7 @@ class Wii::BalanceBoard {
         }
         break;
       case 4: {
+        if (data[1] != 0x21 || len < 23) break;
         log_d("Calibration data 0kg and 17kg");
         uint8_t *mem = data + 7;
 
@@ -152,6 +157,7 @@ class Wii::BalanceBoard {
         queryState = 5;
         break;
       case 5: {
+        if (data[1] != 0x21 || len < 23) break;
         log_d("Calibration data 34kg");
         uint8_t *mem = data + 7;
         calibration[8] = mem[0] * 256 + mem[1];   // Top Right 34kg
@@ -164,6 +170,7 @@ class Wii::BalanceBoard {
         queryState = 6;
         break;
       case 6:
+        if (data[1] != 0x21 || len < 23) break;
         uint8_t *mem = data + 7;
         log_d("Calibration data reference temperature");
         referenceTemperature = mem[0];
@@ -174,9 +181,12 @@ class Wii::BalanceBoard {
   }
 
   bool onData(BalanceBoardData *out, uint16_t handle, uint8_t *data, size_t len) {
-    if (data[0] == 0xA1) {
+    if (len >= 2 && data[0] == 0xA1) {
       // A non-zero reference temperature means we have calibrated
       if (data[1] == 0x34 && referenceTemperature != 0) {
+        if (len < 15) {
+          return false;
+        }
         uint8_t *mem = data + 4;
 
         uint16_t values[4] = {
@@ -261,7 +271,14 @@ Wii::Wii(Bluetooth *bt) : bluetooth(bt) {
                      log_i("Sending pin reply");
                      bt->sendPinReply(result.bdaddr, pin_data, 6);
                    },
-                   [bt](const HCIDisconnected &result) { log_i("Disconnected %d", result.handle); },
+                   [this](const HCIDisconnected &result) {
+                     log_i("Disconnected %d", result.handle);
+                     // The board can drop the link without a clean L2CAP disconnect (e.g. when it switches itself off).
+                     // Clean up here so no stale board state is left behind.
+                     if (connectedBoards.erase(result.handle) > 0) {
+                       this->eventListener(BalanceBoardDisconnected{.handle = result.handle});
+                     }
+                   },
                },
                event);
   });
@@ -276,25 +293,34 @@ Wii::Wii(Bluetooth *bt) : bluetooth(bt) {
                    [this](const ACLConnectionFailed &) {},
                    [this](const ACLDisconnected &info) {
                      if (info.psm == 0x13) {
-                       this->eventListener(BalanceBoardDisconnected{
-                           .handle = info.handle,
-                       });
-                       connectedBoards.erase(info.handle);
+                       // Erase first, so late packets for this handle can no longer reach a board.
+                       if (connectedBoards.erase(info.handle) > 0) {
+                         this->eventListener(BalanceBoardDisconnected{
+                             .handle = info.handle,
+                         });
+                       }
                        bluetooth->disconnect(info.handle);
                      }
                    },
                    [this](const ACLConnectionEstablished &conn) {
                      if (conn.psm == 0x0013) {
-                       connectedBoards.emplace(conn.handle, std::make_unique<BalanceBoard>(bluetooth, conn.handle));
-                       connectedBoards[conn.handle]->setLeds(bluetooth, conn.handle, std::bitset<4>(0b0001));
+                       // Always start with a fresh board (new calibration), even if a stale entry exists.
+                       auto board = std::make_unique<BalanceBoard>(bluetooth, conn.handle);
+                       board->setLeds(bluetooth, conn.handle, std::bitset<4>(0b0001));
+                       connectedBoards[conn.handle] = std::move(board);
                        this->eventListener(BalanceBoardConnected{
                            .handle = conn.handle,
                        });
                      }
                    },
                    [this](const ACLData &data) {
+                     // .at() would abort (exceptions are disabled) for a late packet of an already closed board.
+                     auto it = connectedBoards.find(data.handle);
+                     if (it == connectedBoards.end()) {
+                       return;
+                     }
                      BalanceBoardData out;
-                     if (connectedBoards.at(data.handle)->onData(&out, data.handle, data.data, data.len)) {
+                     if (it->second->onData(&out, data.handle, data.data, data.len)) {
                        this->eventListener(out);
                      }
                    },

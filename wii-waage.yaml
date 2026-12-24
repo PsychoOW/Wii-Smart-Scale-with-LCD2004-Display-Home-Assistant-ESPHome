@@ -5,6 +5,8 @@ esphome:
   on_boot:
     priority: -100
     then:
+      # Ab hier gelten Gewichtswerte als neue Messung (der beim Boot wiederhergestellte Wert löst das Display nicht aus)
+      - lambda: 'id(boot_ready) = true;'
       - delay: 500ms  # kurz warten bis GP
       - lambda: |-
           // Wenn Schalter offen beim Boot → sofort schlafen
@@ -94,7 +96,7 @@ globals:
     type: int
     restore_value: yes
     initial_value: '1'
-  - id: messung_gespeichert
+  - id: boot_ready
     type: bool
     restore_value: no
     initial_value: 'false'
@@ -117,10 +119,10 @@ script:
 
 # Komponente direkt aus GitHub laden, kein manuelles Kopieren nötig.
 # Component is loaded straight from GitHub, no manual copying needed.
-# Für eine feste Version den Tag nehmen / pin a release with the tag: @v1.0.1
+# Für eine feste Version den Tag nehmen / pin a release with the tag: @v1.1.0
 # Für den neuesten Stand / latest development state: @main
 external_components:
-  - source: github://PsychoOW/Wii-Smart-Scale-with-LCD2004-Display-Home-Assistant-ESPHome@v1.0.1
+  - source: github://PsychoOW/Wii-Smart-Scale-with-LCD2004-Display-Home-Assistant-ESPHome@v1.1.0
     components: [ wii_balance_board ]
     # Lokale Kopie statt GitHub (z.B. zum Entwickeln) / local copy instead:
     # - source:
@@ -131,10 +133,22 @@ external_components:
 wii_balance_board:
   id: board
   standard_deviation: 0.3
+  # restore_last_values: true (Standard) behält die letzten Werte über den Neustart, statt "unbekannt" in HA
+  # restart_after_measurement: true (Standard) startet den ESP nach der Messung neu; zum Testen auf false setzen
   weight:
     name: "Balance Board Weight"
     id: gewicht_sensor
     state_class: measurement
+    on_value:
+      then:
+        - lambda: |-
+            // Neue Messung -> Display an. Der beim Boot wiederhergestellte Wert zählt nicht.
+            if (!id(boot_ready) || std::isnan(x) || x < 10) return;
+            id(current_page) = 1;
+            id(screen_on) = true;
+            id(mein_lcd).backlight();
+            id(mein_lcd).update();
+            id(display_timeout).execute();
  
 # Gewicht + Datum/Uhrzeit aus HA-Helpern
 sensor:
@@ -162,7 +176,14 @@ sensor:
     entity_id: weather.forecast_home
     attribute: pressure
  
+# Diagnose: zeigt in HA, warum der ESP zuletzt gestartet ist (z.B. "Software/System restart" oder "Exception/Panic").
+# Hilft bei der Suche nach dem Crash, wenn restart_after_measurement auf false steht.
+debug:
+
 text_sensor:
+  - platform: debug
+    reset_reason:
+      name: "Reset Grund"
   - platform: homeassistant
     id: wetter_zustand
     entity_id: weather.forecast_home
@@ -170,23 +191,6 @@ text_sensor:
   - platform: homeassistant
     id: ha_messung_zeit
     entity_id: input_datetime.waage_letzte_messung
- 
-# Display an nach Messung
-interval:
-  - interval: 2s
-    then:
-      - lambda: |-
-          if (!id(gewicht_sensor).has_state() || id(gewicht_sensor).state < 10) {
-            id(messung_gespeichert) = false;
-            return;
-          }
-          if (id(messung_gespeichert)) return;
-          id(messung_gespeichert) = true;
-          id(current_page) = 1;
-          id(screen_on) = true;
-          id(mein_lcd).backlight();
-          id(mein_lcd).update();
-          id(display_timeout).execute();
  
 binary_sensor:
   - platform: gpio

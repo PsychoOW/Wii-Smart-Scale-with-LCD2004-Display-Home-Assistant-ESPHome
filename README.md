@@ -35,7 +35,16 @@ Das ist ein Hobbyprojekt, das ich einfach teile. Es läuft bei mir im Alltag, is
 
 ### Warum startet der ESP nach jeder Messung neu?
 
-Beobachtung aus der Praxis: Ohne Neustart stürzt der ESP nach dem Trennen der Verbindung ab, was zu Reboot-Schleifen und der Fallback-Firmware (Safe Mode) führt. Der **kontrollierte Neustart** ca. 1,5–2 s nach der Messung (bzw. dem Trennen) umgeht das zuverlässig. Der Wert ist vorher bereits an Home Assistant gesendet. Die eigentliche Ursache ist noch nicht abschließend geklärt. Wer sie findet: bitte melden! 🙏
+Beobachtung aus der Praxis: Ohne Neustart stürzt der ESP nach dem Trennen der Verbindung ab, was zu Reboot-Schleifen und der Fallback-Firmware (Safe Mode) führt. Der **kontrollierte Neustart** ca. 1,5–2 s nach der Messung (bzw. dem Trennen) umgeht das zuverlässig. Der Wert ist vorher bereits an Home Assistant gesendet.
+
+**Wahrscheinlichste Ursache (noch nicht an Hardware bestätigt):** Die Waage sendet Messpakete viel schneller, als `loop()` sie abholt (früher nur ein Paket pro Durchlauf). Nach dem Trennen lagen noch Pakete im Puffer. Für das schon gelöschte Board rief der Code `connectedBoards.at()` auf, und das bricht bei ESPHome (keine Exceptions) mit `abort()` ab. Dazu kamen weitere Stellen, an denen nach einem Trennen veralteter Zustand übrig blieb. Das ist ab Version 1.1.0 behoben. Ob damit der Crash wirklich weg ist, muss sich im Alltag zeigen:
+
+```yaml
+wii_balance_board:
+  restart_after_measurement: false   # Neustart abschalten, zum Testen
+```
+
+Mit `debug:` und dem Sensor `reset_reason` (siehe `wii-waage.yaml`) sieht man in Home Assistant, ob der ESP abgestürzt ist (`Exception/Panic`) oder sauber neu gestartet wurde. Falls er trotzdem abstürzt, hilft ein Log per USB-Kabel (`esphome logs wii-waage.yaml`) mit dem Panic-Backtrace. Gerne als Issue melden. 🙏
 
 ### Teileliste (zum 1:1 Nachbauen)
 
@@ -65,11 +74,11 @@ Beobachtung aus der Praxis: Ohne Neustart stürzt der ESP nach dem Trennen der V
 
    ```yaml
    external_components:
-     - source: github://PsychoOW/Wii-Smart-Scale-with-LCD2004-Display-Home-Assistant-ESPHome@v1.0.1
+     - source: github://PsychoOW/Wii-Smart-Scale-with-LCD2004-Display-Home-Assistant-ESPHome@v1.1.0
        components: [ wii_balance_board ]
    ```
 
-   `@v1.0.1` ist die feste Version (empfohlen). Mit `@main` bekommst du immer den neuesten Stand. Updates: Version ändern, neu kompilieren und flashen.
+   `@v1.1.0` ist die feste Version (empfohlen). Mit `@main` bekommst du immer den neuesten Stand. Updates: Version ändern, neu kompilieren und flashen.
 
    <details><summary>Alternative: Dateien lokal kopieren (offline / zum Entwickeln)</summary>
 
@@ -126,6 +135,8 @@ wii_balance_board:
   id: board
   standard_deviation: 0.3   # Stabilitätsgrenze in kg (0–5, Standard 0.4)
   led_pin: -1               # optionale Sync-LED, -1 = aus
+  restart_after_measurement: true   # ESP nach der Messung neu starten (Standard true)
+  restore_last_values: true         # letzte Werte über Neustarts behalten (Standard true)
   weight:                   # alle Sensoren sind optional und haben Standardnamen
     name: "Balance Board Weight"
   temperature_sensor:
@@ -137,6 +148,9 @@ wii_balance_board:
   syncing:
     name: "Balance Board Syncing"
 ```
+
+**Letzte Werte behalten:** Gewicht, beide Temperaturen und Batterie werden im Flash gespeichert und nach einem Neustart sofort wieder gemeldet, statt in Home Assistant auf „unbekannt“ zu springen. Bei jeder neuen Messung wird das Gewicht kurz auf „unbekannt“ gesetzt und dann der Wert gesendet. So löst auch ein Gewicht, das genau dem letzten entspricht, den Wechsel `unknown → Wert` aus, und eine Automation wie oben (Bedingung `not in ['unknown', 'unavailable']`) funktioniert unverändert. Möchtest du das nicht, setze `restore_last_values: false`.
+
 
 ### Mitmachen
 
@@ -154,8 +168,10 @@ Dieses Projekt baut auf der Arbeit anderer auf. Vielen Dank dafür!
 - **ESP-IDF statt Arduino:** Bluetooth-Controller-Init über die ESP-IDF-API (`esp_bt.h`, `esp_bt_main.h`), Logging und GPIO über ESP-IDF statt `esp32-hal-*` bzw. `pinMode`/`digitalWrite`.
 - **ESPHome ab 2026.2.0:** `bt` wird in `__init__.py` explizit als IDF-Komponente angefordert.
 - **Gewicht sofort veröffentlichen** (zusammen mit Batterie und Temperaturen), sobald der Messwert stabil ist, statt erst beim Trennen der Verbindung.
-- **Automatischer Neustart** kurz nach der Messung bzw. nach dem Trennen, ausgelöst aus `loop()` und nicht aus dem Bluetooth-Callback, weil der ESP sonst abstürzt.
-- **`button` wird automatisch geladen**, weil `wii_balance_board.h` den Button-Header einbindet. Ohne das bricht eine Konfiguration ohne eigene Buttons beim Kompilieren ab.
+- **Automatischer Neustart** kurz nach der Messung bzw. nach dem Trennen, ausgelöst aus `loop()` und nicht aus dem Bluetooth-Callback, weil der ESP sonst abstürzt. Abschaltbar mit `restart_after_measurement: false`.
+- **Letzte Werte bleiben erhalten** (Gewicht, Temperaturen, Batterie) und überstehen den Neustart (`restore_last_values`).
+- **Robustere Bluetooth-Verarbeitung** (vermutete Crash-Ursache): bis zu 16 Pakete pro `loop()`, Längenprüfungen für alle Pakete, kein `.at()` mehr (führt ohne Exceptions zu `abort()`), L2CAP-Signalisierung nur auf Kanal 1, Aufräumen auch beim Trennen durch die Waage oder bei Verbindungsabbruch, nicht blockierender Empfangs-Callback, unausgerichtete 8-Byte-Zugriffe entfernt.
+- **Fehlerkorrekturen:** Zeitplaner war eine Max- statt Min-Halde (`TaskQueue`), das 64er-Messfenster wurde nicht mit NaN gefüllt, Eckenlast als `uint16_t` lief ab 65 kg pro Ecke über, `led_pin: 0` wurde ignoriert, Gewicht wurde beim Trennen doppelt veröffentlicht.
 - **Direkt aus GitHub nutzbar** (`external_components` mit `github://`), mit Beispielconfigs (`wii-waage.yaml`, `examples/minimal.yaml`) und einem automatischen Build-Test, der die Beispiele regelmäßig gegen die neueste ESPHome-Version kompiliert.
 
 ### Lizenz
@@ -193,7 +209,16 @@ This is a hobby project that I'm simply sharing. It works for me day to day, but
 
 ### Why does the ESP restart after every measurement?
 
-Observed in practice: without a restart the ESP crashes after the board disconnects, leading to reboot loops and the fallback firmware (safe mode). A **controlled restart** about 1.5–2 s after the measurement (or disconnect) avoids this reliably. The value has already been sent to Home Assistant by then. The actual root cause is not fully understood yet. If you find it, please let me know! 🙏
+Observed in practice: without a restart the ESP crashes after the board disconnects, leading to reboot loops and the fallback firmware (safe mode). A **controlled restart** about 1.5–2 s after the measurement (or disconnect) avoids this reliably. The value has already been sent to Home Assistant by then.
+
+**Most likely cause (not yet confirmed on hardware):** the board sends reports much faster than `loop()` picked them up (it used to process one packet per iteration). After the disconnect, packets were still queued. For the already removed board the code called `connectedBoards.at()`, which ends in `abort()` on ESPHome (exceptions are disabled). There were also other places where stale state stayed behind after a disconnect. This is fixed as of version 1.1.0. Whether the crash is really gone has to be proven in daily use:
+
+```yaml
+wii_balance_board:
+  restart_after_measurement: false   # disable the restart, for testing
+```
+
+With `debug:` and its `reset_reason` sensor (see `wii-waage.yaml`) Home Assistant shows whether the ESP crashed (`Exception/Panic`) or restarted cleanly. If it still crashes, a log over a USB cable (`esphome logs wii-waage.yaml`) with the panic backtrace helps a lot. Please open an issue. 🙏
 
 ### Parts list (to rebuild 1:1)
 
@@ -223,11 +248,11 @@ Observed in practice: without a restart the ESP crashes after the board disconne
 
    ```yaml
    external_components:
-     - source: github://PsychoOW/Wii-Smart-Scale-with-LCD2004-Display-Home-Assistant-ESPHome@v1.0.1
+     - source: github://PsychoOW/Wii-Smart-Scale-with-LCD2004-Display-Home-Assistant-ESPHome@v1.1.0
        components: [ wii_balance_board ]
    ```
 
-   `@v1.0.1` pins a fixed version (recommended). With `@main` you always get the latest state. To update: change the version, recompile and flash.
+   `@v1.1.0` pins a fixed version (recommended). With `@main` you always get the latest state. To update: change the version, recompile and flash.
 
    <details><summary>Alternative: copy the files locally (offline / for development)</summary>
 
@@ -284,6 +309,8 @@ wii_balance_board:
   id: board
   standard_deviation: 0.3   # stability limit in kg (0–5, default 0.4)
   led_pin: -1               # optional sync LED, -1 = off
+  restart_after_measurement: true   # restart the ESP after a measurement (default true)
+  restore_last_values: true         # keep the last values across restarts (default true)
   weight:                   # all sensors are optional and have default names
     name: "Balance Board Weight"
   temperature_sensor:
@@ -295,6 +322,9 @@ wii_balance_board:
   syncing:
     name: "Balance Board Syncing"
 ```
+
+**Keep last values:** weight, both temperatures and battery are stored in flash and reported again right after a restart, instead of jumping to "unknown" in Home Assistant. For every new measurement the weight is briefly set to "unknown" and then the value is sent. So even a weight identical to the last one triggers the `unknown → value` change, and an automation like the one above (condition `not in ['unknown', 'unavailable']`) keeps working unchanged. If you do not want this, set `restore_last_values: false`.
+
 
 ### Contributing
 
@@ -312,8 +342,10 @@ This project builds on the work of others. Many thanks!
 - **ESP-IDF instead of Arduino:** Bluetooth controller init via the ESP-IDF API (`esp_bt.h`, `esp_bt_main.h`), logging and GPIO via ESP-IDF instead of `esp32-hal-*` and `pinMode`/`digitalWrite`.
 - **ESPHome 2026.2.0 and later:** `bt` is requested explicitly as an IDF component in `__init__.py`.
 - **Publish the weight immediately** (together with battery and temperatures) as soon as the reading is stable, instead of only when the connection is closed.
-- **Automatic restart** shortly after the measurement or after the disconnect, triggered from `loop()` and not from the Bluetooth callback, because the ESP crashes otherwise.
-- **`button` is loaded automatically**, because `wii_balance_board.h` includes the button header. Without it, a configuration without any buttons fails to compile.
+- **Automatic restart** shortly after the measurement or after the disconnect, triggered from `loop()` and not from the Bluetooth callback, because the ESP crashes otherwise. Can be disabled with `restart_after_measurement: false`.
+- **Last values are kept** (weight, temperatures, battery) and survive the restart (`restore_last_values`).
+- **More robust Bluetooth handling** (suspected crash cause): up to 16 packets per `loop()`, length checks for all packets, no more `.at()` (leads to `abort()` without exceptions), L2CAP signalling only on channel 1, cleanup also when the board disconnects itself or the link drops, non-blocking receive callback, unaligned 8 byte reads removed.
+- **Bug fixes:** the scheduler was a max-heap instead of a min-heap (`TaskQueue`), the 64 sample window was not filled with NaN, corner loads as `uint16_t` overflowed above 65 kg per corner, `led_pin: 0` was ignored, weight was published twice on disconnect.
 - **Usable straight from GitHub** (`external_components` with `github://`), with example configs (`wii-waage.yaml`, `examples/minimal.yaml`) and an automatic build test that regularly compiles the examples against the newest ESPHome version.
 
 ### License

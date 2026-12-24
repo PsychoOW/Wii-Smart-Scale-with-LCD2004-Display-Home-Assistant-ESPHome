@@ -41,7 +41,7 @@ wifi:
   power_save_mode: none
 
 external_components:
-  - source: github://PsychoOW/Wii-Smart-Scale-with-LCD2004-Display-Home-Assistant-ESPHome@v1.0.1
+  - source: github://PsychoOW/Wii-Smart-Scale-with-LCD2004-Display-Home-Assistant-ESPHome@v1.1.0
     components: [ wii_balance_board ]
 
 wii_balance_board:

@@ -7,7 +7,7 @@
 #include "esphome/core/application.h"
 #include <esp_timer.h>
 
-static inline uint64_t millis() { return esp_timer_get_time() / 1000ULL; }
+static inline uint64_t now_ms() { return esp_timer_get_time() / 1000ULL; }
 
 #include <numeric>
 #include "utils.h"
@@ -31,50 +31,120 @@ uint8_t interpret_battery_level(uint8_t batteryLevel) {
   }
 }
 
-WiiBalanceBoard::WiiBalanceBoard() : wii(&bluetooth), std_dev_(0.4) {}
+WiiBalanceBoard::WiiBalanceBoard() : wii(&bluetooth) {}
+
+void WiiBalanceBoard::schedule_restart_(uint32_t delay_ms) {
+  if (!restart_after_measurement_) {
+    return;
+  }
+  // Restart via loop() - not from inside the BT callback.
+  restart_pending_ = true;
+  restart_time_ = now_ms() + delay_ms;
+}
+
+void WiiBalanceBoard::save_last_values_() {
+  if (!restore_last_values_) {
+    return;
+  }
+  pref_.save(&last_);
+  // esp_restart() / reboot do not flush preferences on their own, so do it explicitly.
+  global_preferences->sync();
+}
+
+void WiiBalanceBoard::restore_last_values_from_flash_() {
+  LastValues loaded{};
+  if (!pref_.load(&loaded)) {
+    ESP_LOGD(TAG, "No stored values yet");
+    return;
+  }
+  auto valid = [](float v, float lo, float hi) { return std::isfinite(v) && v >= lo && v <= hi; };
+  if (valid(loaded.weight, 10.0f, 500.0f)) {
+    last_.weight = loaded.weight;
+    weight_->publish_state(loaded.weight);
+  }
+  if (valid(loaded.temperature, 0.0f, 255.0f)) {
+    last_.temperature = loaded.temperature;
+    temperature_sensor_->publish_state(loaded.temperature);
+  }
+  if (valid(loaded.reference_temperature, 0.0f, 255.0f)) {
+    last_.reference_temperature = loaded.reference_temperature;
+    reference_temperature_sensor_->publish_state(loaded.reference_temperature);
+  }
+  if (valid(loaded.battery, 0.0f, 100.0f)) {
+    last_.battery = loaded.battery;
+    battery_level_->publish_state(loaded.battery);
+  }
+  ESP_LOGI(TAG, "Restored last values: weight=%.1f kg, battery=%.0f %%", last_.weight, last_.battery);
+}
+
+void WiiBalanceBoard::publish_status_(const Sample &sample) {
+  if (sample.referenceTemperature == 0) {
+    return;
+  }
+  last_.reference_temperature = sample.referenceTemperature;
+  last_.temperature = sample.temperature;
+  last_.battery = sample.battery;
+  reference_temperature_sensor_->publish_state(sample.referenceTemperature);
+  temperature_sensor_->publish_state(sample.temperature);
+  battery_level_->publish_state(sample.battery);
+}
+
+void WiiBalanceBoard::publish_weight_(float weight) {
+  last_.weight = weight;
+  // Publish "unknown" first, then the value. Because the last value is kept now, a new measurement with exactly the
+  // same weight would otherwise be no state change in Home Assistant, and automations (unknown -> value) would
+  // miss it. The two updates are sent back to back.
+  weight_->publish_state(NAN);
+  weight_->publish_state(weight);
+}
 
 void WiiBalanceBoard::board_connected(uint16_t handle) {
   ESP_LOGI(TAG, "Connected board, scheduling disconnect in max 60 seconds");
-  // wiimote->set_led(handle, 1);
 
   if (sampleMap.count(handle) > 0) {
-    ESP_LOGE(TAG, "Same handle connected twice, ignoring connection.");
-  } else {
-    // Queue sampling timeout
-    sampleMap.emplace(handle, Sample());
-
-    // Schedule timeout disconnect
-    queue.add(handle, millis() + 60000, [this](int handle) {
-      ESP_LOGI(TAG, "Scheduled disconnect.");
-      wii.disconnect(handle, 0x0011);
-      wii.disconnect(handle, 0x0013);
-    });
+    // Stale state from an earlier session with the same handle: start fresh.
+    ESP_LOGW(TAG, "Same handle connected twice, resetting old session.");
+    sampleMap.erase(handle);
+    queue.cancel(handle);
   }
+
+  sampleMap.emplace(handle, Sample());
+
+  // Schedule timeout disconnect
+  queue.add(handle, now_ms() + 60000, [this](int handle) {
+    ESP_LOGI(TAG, "Scheduled disconnect.");
+    wii.disconnect(handle, 0x0011);
+    wii.disconnect(handle, 0x0013);
+  });
 }
 
 void WiiBalanceBoard::board_disconnected(uint16_t handle) {
-  ESP_LOGI(TAG, "Board disconnected, uploaded sampled data.");
-  if (sampleMap.count(handle) > 0) {
-    auto &sample = sampleMap[handle];
-    if (sample.referenceTemperature > 0) {
-      reference_temperature_sensor_->publish_state(sample.referenceTemperature);
-      temperature_sensor_->publish_state(sample.temperature);
-      battery_level_->publish_state(sample.battery);
+  ESP_LOGI(TAG, "Board disconnected.");
+  queue.cancel(handle);
+  auto it = sampleMap.find(handle);
+  if (it != sampleMap.end()) {
+    Sample &sample = it->second;
+    // Only publish what was not already published when the measurement was complete.
+    if (!sample.status_published) {
+      publish_status_(sample);
     }
-    if (!std::isnan(sample.measurement)) {
-      weight_->publish_state(sample.measurement);
+    if (!sample.weight_published && !std::isnan(sample.measurement)) {
+      publish_weight_(sample.measurement);
     }
-    sampleMap.erase(handle);
+    save_last_values_();
+    sampleMap.erase(it);
   }
-  // Restart via loop() - nicht hier im BT-Callback (würde crashen)
-  ESP_LOGI(TAG, "Scheduling restart in 2s to prevent BT crash...");
-  restart_pending_ = true;
-  restart_time_ = millis() + 2000;
+  ESP_LOGI(TAG, restart_after_measurement_ ? "Scheduling restart in 2s." : "Restart after measurement is disabled.");
+  schedule_restart_(2000);
 }
 
 void WiiBalanceBoard::board_sample(uint16_t handle, uint8_t battery, uint8_t reference_temp, uint8_t temperature,
                                    float topRightLoad, float bottomRightLoad, float topLeftLoad, float bottomLeftLoad) {
-  Sample &sample = sampleMap.at(handle);
+  auto it = sampleMap.find(handle);
+  if (it == sampleMap.end()) {
+    return;  // late packet of a session that is already closed
+  }
+  Sample &sample = it->second;
 
   // Ignore zero data
   if (reference_temp == 0 || !std::isnan(sample.measurement)) {
@@ -93,11 +163,11 @@ void WiiBalanceBoard::board_sample(uint16_t handle, uint8_t battery, uint8_t ref
     return;
   }
 
-  int size = 64;
+  const size_t size = SAMPLE_WINDOW;
   sample.samples[sample.sample_count] = adjusted;
   sample.sample_count = (sample.sample_count + 1) % size;
 
-  // Not enough samples yet
+  // Not enough samples yet (the window starts filled with NaN)
   if (std::isnan(sample.samples[size - 1])) {
     return;
   }
@@ -120,23 +190,31 @@ void WiiBalanceBoard::board_sample(uint16_t handle, uint8_t battery, uint8_t ref
     if (mean > 10 && deviation < std_dev_) {  // Ignore all means below 10kg.
       sample.measurement = mean;
 
-      // Gewicht SOFORT publishen - nicht auf Disconnect warten (crasht vorher)
+      // Publish right away, do not wait for the disconnect.
       ESP_LOGD(TAG, "Sample valid: %.1f kg, disconnecting", mean);
-      weight_->publish_state(mean);
-      battery_level_->publish_state(battery);
-      temperature_sensor_->publish_state(temperature);
-      reference_temperature_sensor_->publish_state(reference_temp);
+      publish_status_(sample);
+      publish_weight_(mean);
+      sample.status_published = true;
+      sample.weight_published = true;
+      save_last_values_();
 
-      // Restart nach kurzem Delay einplanen
-      restart_pending_ = true;
-      restart_time_ = millis() + 1500;
+      schedule_restart_(1500);
 
-      queue.reschedule(handle, millis() + 100);
+      // Disconnect shortly (replaces the 60 s timeout).
+      queue.add(handle, now_ms() + 100, [this](int handle) {
+        ESP_LOGI(TAG, "Measurement done, disconnecting.");
+        wii.disconnect(handle, 0x0011);
+        wii.disconnect(handle, 0x0013);
+      });
     }
   }
 }
 
 void WiiBalanceBoard::setup() {
+  pref_ = global_preferences->make_preference<LastValues>(0x57494942UL);
+  if (restore_last_values_) {
+    restore_last_values_from_flash_();
+  }
   if (led_pin_ >= 0) {
     gpio_set_direction((gpio_num_t)led_pin_, GPIO_MODE_OUTPUT);
     gpio_set_level((gpio_num_t)led_pin_, 1);
@@ -178,11 +256,12 @@ void WiiBalanceBoard::setup() {
 
 void WiiBalanceBoard::loop() {
   wii.step();
-  queue.process(millis());
-  // Sauberer Restart aus dem loop() heraus - nicht aus BT-Callbacks
-  if (restart_pending_ && millis() >= restart_time_) {
+  queue.process(now_ms());
+  // Clean restart from loop() - not from BT callbacks.
+  if (restart_pending_ && now_ms() >= restart_time_) {
     ESP_LOGI(TAG, "Restarting now...");
-    esp_restart();
+    restart_pending_ = false;
+    App.safe_reboot();  // flushes preferences and closes the API connection cleanly
   }
 }
 
@@ -191,7 +270,12 @@ void WiiBalanceBoard::sync(bool enable) {
   wii.sync(enable);
 }
 
-void WiiBalanceBoard::dump_config() { ESP_LOGCONFIG(TAG, "Wii Balance Board"); }
+void WiiBalanceBoard::dump_config() {
+  ESP_LOGCONFIG(TAG, "Wii Balance Board");
+  ESP_LOGCONFIG(TAG, "  Standard deviation limit: %.2f", this->std_dev_);
+  ESP_LOGCONFIG(TAG, "  Restart after measurement: %s", YESNO(this->restart_after_measurement_));
+  ESP_LOGCONFIG(TAG, "  Restore last values: %s", YESNO(this->restore_last_values_));
+}
 
 void WiiBalanceBoard::set_temperature_sensor(sensor::Sensor *temperature_sensor) {
   temperature_sensor_ = temperature_sensor;

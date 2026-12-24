@@ -92,6 +92,13 @@ class ConnectionStore {
   void emplace(L2CapConnection connection) { l2CapConnections.emplace_back(std::move(connection)); }
 };
 
+// Reads a 6 byte Bluetooth address without an unaligned 8 byte access (HCI payloads are not aligned).
+static uint64_t readBdaddr(const uint8_t *p) {
+  uint64_t addr = 0;
+  memcpy(&addr, p, 6);
+  return addr;
+}
+
 struct Bluetooth::Impl {
   Bluetooth *bluetooth;
   std::array<uint8_t, 6> macAddress;
@@ -128,33 +135,58 @@ struct Bluetooth::Impl {
       }
     }
 
-    if (auto rxData = rxBuffer.read(0)) {
-      switch (rxData[0]) {
-        case 0x04:
-          handleHCIEvent(rxData[1], rxData.data() + 3, rxData[2]);
-          break;
-        case 0x02: {
-          uint16_t handle = ((rxData[2] & 0x0F) << 8) | rxData[1];
-          uint8_t packetBoundaryFlag = (rxData[2] & 0x30) >> 4;
-          uint8_t broadcastFlag = (rxData[2] & 0xC0) >> 6;
-
-          if (packetBoundaryFlag != 0b10) {
-            ESP_LOGE(TAG, "unsupported packet_boundary_flag = 0b%02X", packetBoundaryFlag);
-            break;
-          }
-
-          if (broadcastFlag != 0b00) {
-            ESP_LOGE(TAG, "unsupported broadcast_flag 0b%02X", broadcastFlag);
-            break;
-          }
-
-          uint16_t len = (rxData[6] << 8) | rxData[5];
-          uint16_t channelId = (rxData[8] << 8) | rxData[7];
-          handleACLEvent(rxData[9], handle, channelId, rxData.data() + 9, len);
-        } break;
-        default:
-          break;
+    // The board sends reports far faster than one packet per loop() could keep up with, so work off a batch.
+    // Otherwise old packets pile up in the buffer and arrive after the board was already closed.
+    for (int i = 0; i < 16; ++i) {
+      auto rxData = rxBuffer.read(0);
+      if (!rxData) {
+        break;
       }
+      handlePacket(rxData.data(), rxData.size());
+    }
+  }
+
+  void handlePacket(uint8_t *packet, size_t size) {
+    if (size < 1) {
+      return;
+    }
+    switch (packet[0]) {
+      case 0x04:
+        if (size < 3 || size < static_cast<size_t>(3 + packet[2])) {
+          ESP_LOGW(TAG, "Dropping truncated HCI event");
+          break;
+        }
+        handleHCIEvent(packet[1], packet + 3, packet[2]);
+        break;
+      case 0x02: {
+        if (size < 9) {
+          ESP_LOGW(TAG, "Dropping truncated ACL packet");
+          break;
+        }
+        uint16_t handle = ((packet[2] & 0x0F) << 8) | packet[1];
+        uint8_t packetBoundaryFlag = (packet[2] & 0x30) >> 4;
+        uint8_t broadcastFlag = (packet[2] & 0xC0) >> 6;
+
+        if (packetBoundaryFlag != 0b10) {
+          ESP_LOGE(TAG, "unsupported packet_boundary_flag = 0b%02X", packetBoundaryFlag);
+          break;
+        }
+
+        if (broadcastFlag != 0b00) {
+          ESP_LOGE(TAG, "unsupported broadcast_flag 0b%02X", broadcastFlag);
+          break;
+        }
+
+        uint16_t len = (packet[6] << 8) | packet[5];
+        uint16_t channelId = (packet[8] << 8) | packet[7];
+        if (len < 1 || size < static_cast<size_t>(9) + len) {
+          ESP_LOGW(TAG, "Dropping ACL packet with inconsistent length");
+          break;
+        }
+        handleACLEvent(packet[9], handle, channelId, packet + 9, len);
+      } break;
+      default:
+        break;
     }
   }
 
@@ -208,9 +240,12 @@ struct Bluetooth::Impl {
 
   void handleHCIInqueryResult(uint8_t *data, size_t len) {
     uint8_t num = data[0];
+    if (len < 1 + static_cast<size_t>(14) * num) {
+      return;
+    }
     for (uint8_t i = 0; i < num; ++i) {
       int pos = 1 + (6 + 1 + 2 + 3 + 2) * i;
-      uint64_t bdaddr = *(const uint64_t *) (data + pos) & 0xFFFFFFFFFFFFull;
+      uint64_t bdaddr = readBdaddr(data + pos);
       uint32_t cod = (data[pos + 9] << 16) | (data[pos + 10] << 8) | data[pos + 11];
       if (discovered.emplace(bdaddr).second) {
         HCIInquiryResult res{
@@ -239,9 +274,14 @@ struct Bluetooth::Impl {
   }
 
   void handleHCIRemoteNameRequestComplete(uint8_t *data, size_t len) {
+    data[len - 1] = 0;  // make sure the name is terminated
     char *name = (char *) (data + 7);
-    uint64_t bdaddr = *(const uint64_t *) (data + 1) & 0xFFFFFFFFFFFFull;
-    auto &inquiry = nameRequests.at(bdaddr);
+    uint64_t bdaddr = readBdaddr(data + 1);
+    auto it = nameRequests.find(bdaddr);
+    if (it == nameRequests.end()) {
+      return;  // not requested by us
+    }
+    const HCIInquiryResult inquiry = it->second;
     hciListener(bluetooth, HCIRemoteName{.inquiry =
                                              HCIInquiryResult{
                                                  .bdaddr = inquiry.bdaddr,
@@ -256,7 +296,7 @@ struct Bluetooth::Impl {
   void handleHCIConnectionComplete(uint8_t *data, size_t len) {
     uint8_t status = data[0];
     uint16_t handle = data[2] << 8 | data[1];
-    uint64_t bdaddr = *(const uint64_t *) (data + 3) & 0xFFFFFFFFFFFFull;
+    uint64_t bdaddr = readBdaddr(data + 3);
     if (status == 0x00) {
       hciListener(bluetooth, HCIConnectionEstablished{
                                  .bdaddr = bdaddr, .handle = handle, .accepted = !connectRequests.contains(bdaddr)});
@@ -270,7 +310,7 @@ struct Bluetooth::Impl {
   }
 
   void handleHCIConnectionRequest(uint8_t *data, size_t len) {
-    uint64_t bdaddr = *(const uint64_t *) (data) &0xFFFFFFFFFFFFull;
+    uint64_t bdaddr = readBdaddr(data);
     uint32_t cod = (data[6] << 16) | (data[7] << 8) | data[8];
 
     if (connectionRequestListener(bluetooth, HCIConnectionRequest{.bdaddr = bdaddr, .classOfDevice = cod})) {
@@ -281,22 +321,42 @@ struct Bluetooth::Impl {
   }
 
   void handleHCIPINRequest(uint8_t *data, size_t len) {
-    uint64_t bdaddr = *(const uint64_t *) (data) &0xFFFFFFFFFFFFull;
+    uint64_t bdaddr = readBdaddr(data);
     hciListener(bluetooth, HCIPINRequest{.bdaddr = bdaddr});
   }
 
   void handleHCILinkKeyRequest(uint8_t *data, size_t len) {
-    uint64_t bdaddr = *(const uint64_t *) (data) &0xFFFFFFFFFFFFull;
-    uint8_t keyType = data[22];
+    uint64_t bdaddr = readBdaddr(data);
+    // The link key request event only carries the address; key data is not present, so none is passed on.
     hciListener(bluetooth, HCILinkKeyRequest{
                                .bdaddr = bdaddr,
-                               .keyType = keyType,
-                               .linkKeyData = data + 6,
-                               .size = 16,
+                               .keyType = 0,
+                               .linkKeyData = nullptr,
+                               .size = 0,
                            });
   }
 
+  static size_t hciEventMinLength(uint8_t eventCode) {
+    switch (eventCode) {
+      case 0x0F: return 4;
+      case 0x0E: return 4;
+      case 0x02: return 1;
+      case 0x01: return 1;
+      case 0x05: return 4;
+      case 0x07: return 8;
+      case 0x03: return 11;
+      case 0x04: return 9;
+      case 0x17: return 6;
+      case 0x16: return 6;
+      default: return 0;
+    }
+  }
+
   void handleHCIEvent(uint8_t eventCode, uint8_t *data, size_t len) {
+    if (len < hciEventMinLength(eventCode)) {
+      ESP_LOGW(TAG, "Dropping short HCI event %02X (%u bytes)", eventCode, (unsigned) len);
+      return;
+    }
     switch (eventCode) {
       case 0x0F: handleHCICommandStatusEvent(data, len); break;
       case 0x0E: handleHCICommandComplete(data, len); break;
@@ -390,6 +450,8 @@ struct Bluetooth::Impl {
           (uint8_t)(connection->remoteCid & 0xFF), (uint8_t)(connection->remoteCid >> 8),
       };
       sendL2DataChannel(handle, 0x0001, response, 8);
+      // Report it like a disconnect we requested ourselves, otherwise the Wii layer keeps a stale board.
+      aclListener(bluetooth, ACLDisconnected{.handle = handle, .psm = connection->psm});
       connections.remove(*connection);
     }
   }
@@ -459,7 +521,33 @@ struct Bluetooth::Impl {
     }
   }
 
+  // Minimal payload size (incl. the 4 byte signalling header) of the L2CAP signalling commands we parse.
+  static size_t signallingMinLength(uint8_t code) {
+    switch (code) {
+      case 0x02: return 8;
+      case 0x03: return 12;
+      case 0x04: return 8;
+      case 0x05: return 10;
+      case 0x06: return 8;
+      case 0x07: return 8;
+      default: return 0;
+    }
+  }
+
   void handleACLEvent(uint8_t event, uint16_t handle, uint16_t channelId, uint8_t *data, size_t len) {
+    // Only channel 0x0001 carries signalling. HID data on other channels is never a signalling command,
+    // even if its first byte happens to look like one.
+    if (channelId != 0x0001) {
+      aclListener(bluetooth, ACLData{.handle = handle, .channelId = channelId, .data = data, .len = len});
+      return;
+    }
+    if (signallingMinLength(event) == 0) {
+      return;  // unknown signalling command, ignore
+    }
+    if (len < signallingMinLength(event)) {
+      ESP_LOGW(TAG, "Dropping short L2CAP signalling command %02X", event);
+      return;
+    }
     switch (event) {
       case 0x02: handleL2ConnectionRequest(handle, data); break;
       case 0x03: handleL2ConnectionResponse(handle, data); break;
@@ -467,9 +555,7 @@ struct Bluetooth::Impl {
       case 0x05: handleL2ConfigurationResponse(handle, data); break;
       case 0x06: handleL2DisconnectRequest(handle, data); break;
       case 0x07: handleL2DisconnectResponse(handle, data); break;
-      default:
-        aclListener(bluetooth, ACLData{.handle = handle, .channelId = channelId, .data = data, .len = len});
-        break;
+      default: break;
     }
   }
 
@@ -551,7 +637,7 @@ Bluetooth::Bluetooth() : m_impl(std::make_unique<Bluetooth::Impl>(this)) {
 
   auto *impl = m_impl.get();
   gListener = [impl](uint8_t *data, size_t len) {
-    if (auto buffer = impl->rxBuffer.allocate(len, portMAX_DELAY)) {
+    if (auto buffer = impl->rxBuffer.allocate(len, pdMS_TO_TICKS(20))) {
       memcpy(buffer.data(), data, len);
       return (int)ESP_OK;
     }
