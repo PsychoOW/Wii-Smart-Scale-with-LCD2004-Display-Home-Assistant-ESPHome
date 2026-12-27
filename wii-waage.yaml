@@ -44,8 +44,18 @@ api:
   on_client_connected:
     then:
       - lambda: |-
-          id(screen_on) = false;
-          id(mein_lcd).no_backlight();
+          if (id(zeige_nach_messung)) {
+            // Neustart direkt nach einer Messung: Display wieder an, damit man das Ergebnis sieht
+            id(zeige_nach_messung) = false;
+            id(current_page) = 1;
+            id(screen_on) = true;
+            id(mein_lcd).backlight();
+            id(mein_lcd).update();
+            id(display_timeout).execute();
+          } else {
+            id(screen_on) = false;
+            id(mein_lcd).no_backlight();
+          }
 
 ota:
   - platform: esphome
@@ -100,6 +110,12 @@ globals:
     type: bool
     restore_value: no
     initial_value: 'false'
+  # Wird bei einer Messung gesetzt und überlebt den Neustart danach (restore_value),
+  # damit das Display nach dem Neustart wieder angeht.
+  - id: zeige_nach_messung
+    type: bool
+    restore_value: yes
+    initial_value: 'false'
  
 script:
   - id: display_timeout
@@ -139,22 +155,36 @@ wii_balance_board:
     name: "Balance Board Weight"
     id: gewicht_sensor
     state_class: measurement
+    filters:
+      - round: 1   # 0,1 kg reichen; sonst landen Werte wie 102.953475952148 in Home Assistant
     on_value:
       then:
-        - lambda: |-
-            // Neue Messung -> Display an. Der beim Boot wiederhergestellte Wert zählt nicht.
-            if (!id(boot_ready) || std::isnan(x) || x < 10) return;
-            id(current_page) = 1;
-            id(screen_on) = true;
-            id(mein_lcd).backlight();
-            id(mein_lcd).update();
-            id(display_timeout).execute();
+        - if:
+            # Neue Messung. Der beim Boot wiederhergestellte Wert zählt nicht.
+            condition:
+              lambda: 'return id(boot_ready) && !std::isnan(x) && x >= 10;'
+            then:
+              - lambda: |-
+                  id(zeige_nach_messung) = true;   // gilt nur, falls gleich neu gestartet wird
+                  id(current_page) = 1;
+                  id(screen_on) = true;
+                  id(mein_lcd).backlight();
+                  id(mein_lcd).update();
+                  id(display_timeout).execute();
+              - script.execute: idle_sleep_timer
+              # Ohne Neustart (restart_after_measurement: false) das Flag wieder löschen
+              - delay: 20s
+              - lambda: 'id(zeige_nach_messung) = false;'
  
 # Gewicht + Datum/Uhrzeit aus HA-Helpern
 sensor:
   - platform: homeassistant
     id: ha_gewicht
     entity_id: input_number.waage_gewicht_1
+    on_value:
+      then:
+        # Display neu zeichnen, sobald der Helfer den neuen Wert hat (kommt nach der Automation in HA)
+        - lambda: 'if (id(screen_on)) id(mein_lcd).update();'
  
   - platform: homeassistant
     id: wetter_temp
@@ -191,6 +221,9 @@ text_sensor:
   - platform: homeassistant
     id: ha_messung_zeit
     entity_id: input_datetime.waage_letzte_messung
+    on_value:
+      then:
+        - lambda: 'if (id(screen_on)) id(mein_lcd).update();'
  
 binary_sensor:
   - platform: gpio
@@ -318,7 +351,7 @@ display:
         // Seite 2: Wetter
         char z1[21];
         if (id(wetter_zustand).has_state() && id(wetter_temp).has_state()) {
-          snprintf(z1, sizeof(z1), "%-13s%    4.1fC",
+          snprintf(z1, sizeof(z1), "%-13s% 4.1fC",
                    id(wetter_zustand).state.substr(0, 13).c_str(),
                    id(wetter_temp).state);
         } else {
@@ -353,4 +386,3 @@ display:
         }
         it.print(0, 3, z4);
       }
-# zeile 253    4 leerzeilen ursprünglich keine %-13s%4.1fC

@@ -17,6 +17,22 @@ permissions:
   contents: read
 
 jobs:
+  homeassistant-yaml:
+    name: homeassistant/*.yaml parse check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check that the Home Assistant example files are valid YAML
+        run: |
+          pip install pyyaml
+          python - <<'EOF'
+          import glob, yaml
+          for f in sorted(glob.glob("homeassistant/*.yaml")):
+              docs = list(yaml.safe_load_all(open(f, encoding="utf-8")))
+              assert docs and all(d is not None for d in docs), f
+              print(f, "ok", len(docs), "document(s)")
+          EOF
+
   compile:
     name: ${{ matrix.config }} (ESPHome ${{ matrix.esphome }})
     runs-on: ubuntu-latest

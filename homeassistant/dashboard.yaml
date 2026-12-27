@@ -1,0 +1,35 @@
+# Dashboard-Karten / Dashboard cards
+# Je Karte: Dashboard bearbeiten → Karte hinzufügen → "Manuell" und den Block einfügen.
+# For each card: edit dashboard → add card → "Manual" and paste the block.
+
+# 1) Verlauf / History
+# Nur sensor.korpergewicht. Nimmt man zusätzlich input_number.waage_gewicht_1 dazu, erscheinen zwei
+# Linien mit demselben Gewicht (der Sensor liest ja den Helfer).
+# Only sensor.korpergewicht. Adding input_number.waage_gewicht_1 shows two lines with the same weight
+# (the sensor just reads the helper).
+type: history-graph
+title: Gewicht
+hours_to_show: 1800
+logarithmic_scale: false
+expand_legend: true
+max_y_axis: 120
+entities:
+  - entity: sensor.korpergewicht
+---
+# 2) Letzte Messung / Last measurement
+type: entities
+title: Waage
+entities:
+  - input_number.waage_gewicht_1
+  - input_datetime.waage_letzte_messung
+---
+# 3) Optional: Zustand der Waage / Scale status
+# Die Entity-IDs hängen vom Gerätenamen ab, ggf. anpassen.
+# Entity ids depend on the device name, adjust if needed.
+type: entities
+title: Waage Status
+entities:
+  - sensor.wii_waage_balance_board_battery_level
+  - sensor.wii_waage_balance_board_temperature
+  - sensor.wii_waage_balance_board_reference_temperature
+  - sensor.wii_waage_reset_grund

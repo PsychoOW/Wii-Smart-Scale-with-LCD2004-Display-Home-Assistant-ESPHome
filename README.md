@@ -99,34 +99,48 @@ Mit `debug:` und dem Sensor `reset_reason` (siehe `wii-waage.yaml`) sieht man in
 
    Zugangsdaten stehen nicht in der Datei, sondern in deiner `secrets.yaml`. Vorlage: [`secrets.example.yaml`](secrets.example.yaml). Den API-Schlüssel erzeugst du mit `openssl rand -base64 32`.
 3. **Wichtig: nur ESP-IDF.** Die Komponente funktioniert nur mit `framework: type: esp-idf` und den Bluetooth-`sdkconfig_options` aus der Beispieldatei. Ab ESPHome 2026.2.0 werden ungenutzte IDF-Komponenten nicht mehr mitgebaut. Die Komponente fordert deshalb `bt` in `__init__.py` selbst an (bei älteren Versionen wird das ignoriert).
-4. **Home-Assistant-Helfer anlegen** (für die Anzeige der letzten Messung):
-   - `input_number.waage_gewicht_1`
-   - `input_datetime.waage_letzte_messung` (mit Datum **und** Uhrzeit)
-   - `weather.forecast_home` für die Wetterseite
-5. **Automatisierung** in Home Assistant, die bei einem neuen Gewicht die Helfer füllt. Beispiel (Entity-ID an dein Gerät anpassen):
-
-   ```yaml
-   alias: Waage - letzte Messung speichern
-   triggers:
-     - trigger: state
-       entity_id: sensor.wii_waage_balance_board_weight
-   conditions:
-     - condition: template
-       value_template: "{{ trigger.to_state.state not in ['unknown', 'unavailable'] }}"
-   actions:
-     - action: input_number.set_value
-       target:
-         entity_id: input_number.waage_gewicht_1
-       data:
-         value: "{{ trigger.to_state.state | float }}"
-     - action: input_datetime.set_datetime
-       target:
-         entity_id: input_datetime.waage_letzte_messung
-       data:
-         datetime: "{{ now().strftime('%Y-%m-%d %H:%M:%S') }}"
-   ```
-
+4. **Home Assistant einrichten:** Alles, was auf der HA-Seite nötig ist, liegt fertig im Ordner [`homeassistant/`](homeassistant/). Wie die Teile zusammenspielen, steht weiter unten unter [Home-Assistant-Seite](#home-assistant-seite).
+   - [`helpers.yaml`](homeassistant/helpers.yaml): die Helfer `input_number.waage_gewicht_1` und `input_datetime.waage_letzte_messung` (mit Datum **und** Uhrzeit). Alternativ in der UI als Helfer anlegen.
+   - [`automation.yaml`](homeassistant/automation.yaml): füllt die Helfer bei jeder neuen Messung.
+   - [`template.yaml`](homeassistant/template.yaml): Sensor `sensor.korpergewicht` mit Langzeitstatistik.
+   - [`dashboard.yaml`](homeassistant/dashboard.yaml): Karten für Verlauf, letzte Messung und Waagenstatus.
+   - `weather.forecast_home` für die Wetterseite des Displays (die Standard-Wetterintegration „Meteorologisk institutt“ heißt so).
+5. Entity-IDs prüfen: Der Sensor der Waage heißt je nach Gerätename z. B. `sensor.wii_waage_balance_board_weight`. Weicht deiner ab, in `automation.yaml` anpassen.
 6. Flashen, in Home Assistant **Start Sync** drücken, SYNC-Taste am Board drücken, fertig gekoppelt. Ab jetzt reicht die Power-Taste am Board.
+
+### Home-Assistant-Seite
+
+Der ESP schläft und startet nach der Messung neu, deshalb merkt sich Home Assistant das Ergebnis in Helfern. Das Display liest sie von dort wieder aus.
+
+```
+Waage → ESP32 ──► sensor.wii_waage_balance_board_weight   (Messwert, nur kurz da)
+                         │  Automation "Waage Gewicht speichern"
+                         ▼
+        input_number.waage_gewicht_1 + input_datetime.waage_letzte_messung
+                 │                               │
+                 ▼                               ▼
+       sensor.korpergewicht            LCD-Display am ESP (liest beide)
+       (Template, Langzeitstatistik)
+                 │
+                 ▼
+        Verlaufs-Diagramm
+```
+
+| Entität | Geschrieben von | Gelesen von |
+|---|---|---|
+| `sensor.wii_waage_balance_board_weight` | ESP (Komponente) | Automation |
+| `input_number.waage_gewicht_1` | Automation | ESP-Display, `sensor.korpergewicht` |
+| `input_datetime.waage_letzte_messung` | Automation | ESP-Display |
+| `sensor.korpergewicht` | Template-Sensor (liest `waage_gewicht_1`) | Verlaufs-Karte, Langzeitstatistik |
+| `weather.forecast_home` | Wetterintegration | ESP-Display (Wetterseite) |
+
+Gut zu wissen:
+
+- `sensor.korpergewicht` und `input_number.waage_gewicht_1` haben immer denselben Wert, weil der Sensor nur den Helfer liest. Im Verlaufs-Diagramm daher nur `sensor.korpergewicht` anzeigen, sonst sieht man zwei gleiche Linien (der Helfer hat keine Langzeitstatistik, der Sensor schon).
+- Die Automation reagiert nur auf den Wechsel `unknown → Wert`. Den setzt die Komponente bei jeder Messung, auch bei exakt gleichem Gewicht. Das Wiederverbinden des ESP nach dem Neustart überschreibt so nicht die Uhrzeit der letzten Messung.
+- Das Gewicht wird auf 0,1 kg gerundet (`filters: round: 1` in der ESPHome-Datei und `round(1)` in der Automation).
+- Mit `restore_last_values` merkt sich auch der ESP selbst den letzten Wert. Die Helfer bleiben trotzdem sinnvoll: Das Display liest sie, und `sensor.korpergewicht` bietet Langzeitstatistik.
+- Nach einer Messung bleibt das Display auch nach dem Neustart des ESP an (Flag `zeige_nach_messung` in `wii-waage.yaml`). Es zeichnet sich neu, sobald die Helfer den neuen Wert haben.
 
 ### Optionen der Komponente
 
@@ -171,6 +185,8 @@ Dieses Projekt baut auf der Arbeit anderer auf. Vielen Dank dafür!
 - **Automatischer Neustart** kurz nach der Messung bzw. nach dem Trennen, ausgelöst aus `loop()` und nicht aus dem Bluetooth-Callback, weil der ESP sonst abstürzt. Abschaltbar mit `restart_after_measurement: false`.
 - **Letzte Werte bleiben erhalten** (Gewicht, Temperaturen, Batterie) und überstehen den Neustart (`restore_last_values`).
 - **Robustere Bluetooth-Verarbeitung** (vermutete Crash-Ursache): bis zu 16 Pakete pro `loop()`, Längenprüfungen für alle Pakete, kein `.at()` mehr (führt ohne Exceptions zu `abort()`), L2CAP-Signalisierung nur auf Kanal 1, Aufräumen auch beim Trennen durch die Waage oder bei Verbindungsabbruch, nicht blockierender Empfangs-Callback, unausgerichtete 8-Byte-Zugriffe entfernt.
+- **Home-Assistant-Konfiguration im Repo** (`homeassistant/`): Helfer, Automation, Template-Sensor und Dashboard-Karten, so wie sie bei mir laufen.
+- **Display:** bleibt nach der Messung auch über den Neustart an und zeichnet sich neu, sobald HA den neuen Wert hat.
 - **Fehlerkorrekturen:** Zeitplaner war eine Max- statt Min-Halde (`TaskQueue`), das 64er-Messfenster wurde nicht mit NaN gefüllt, Eckenlast als `uint16_t` lief ab 65 kg pro Ecke über, `led_pin: 0` wurde ignoriert, Gewicht wurde beim Trennen doppelt veröffentlicht.
 - **Direkt aus GitHub nutzbar** (`external_components` mit `github://`), mit Beispielconfigs (`wii-waage.yaml`, `examples/minimal.yaml`) und einem automatischen Build-Test, der die Beispiele regelmäßig gegen die neueste ESPHome-Version kompiliert.
 
@@ -273,34 +289,48 @@ With `debug:` and its `reset_reason` sensor (see `wii-waage.yaml`) Home Assistan
 
    Credentials are not in the file but in your `secrets.yaml`. Template: [`secrets.example.yaml`](secrets.example.yaml). Generate the API key with `openssl rand -base64 32`.
 3. **Important: ESP-IDF only.** The component only works with `framework: type: esp-idf` and the Bluetooth `sdkconfig_options` from the example file. Since ESPHome 2026.2.0, unused IDF components are no longer built by default. The component therefore requests `bt` itself in `__init__.py` (ignored on older versions).
-4. **Create the Home Assistant helpers** (for showing the last measurement):
-   - `input_number.waage_gewicht_1`
-   - `input_datetime.waage_letzte_messung` (with date **and** time)
-   - `weather.forecast_home` for the weather page
-5. **Automation** in Home Assistant that fills the helpers on a new weight. Example (adjust the entity ID to your device):
-
-   ```yaml
-   alias: Scale - store last measurement
-   triggers:
-     - trigger: state
-       entity_id: sensor.wii_waage_balance_board_weight
-   conditions:
-     - condition: template
-       value_template: "{{ trigger.to_state.state not in ['unknown', 'unavailable'] }}"
-   actions:
-     - action: input_number.set_value
-       target:
-         entity_id: input_number.waage_gewicht_1
-       data:
-         value: "{{ trigger.to_state.state | float }}"
-     - action: input_datetime.set_datetime
-       target:
-         entity_id: input_datetime.waage_letzte_messung
-       data:
-         datetime: "{{ now().strftime('%Y-%m-%d %H:%M:%S') }}"
-   ```
-
+4. **Set up Home Assistant:** Everything needed on the HA side is ready in the folder [`homeassistant/`](homeassistant/). How the parts work together is described further down under [Home Assistant side](#home-assistant-side).
+   - [`helpers.yaml`](homeassistant/helpers.yaml): the helpers `input_number.waage_gewicht_1` and `input_datetime.waage_letzte_messung` (with date **and** time). Or create them as helpers in the UI.
+   - [`automation.yaml`](homeassistant/automation.yaml): fills the helpers on every new measurement.
+   - [`template.yaml`](homeassistant/template.yaml): sensor `sensor.korpergewicht` with long-term statistics.
+   - [`dashboard.yaml`](homeassistant/dashboard.yaml): cards for history, last measurement and scale status.
+   - `weather.forecast_home` for the display's weather page (the default "Met.no" weather integration uses that name).
+5. Check the entity IDs: depending on the device name the scale sensor is e.g. `sensor.wii_waage_balance_board_weight`. If yours differs, adjust it in `automation.yaml`.
 6. Flash it, press **Start Sync** in Home Assistant, press the SYNC button on the board – paired. From now on the board's power button is all you need.
+
+### Home Assistant side
+
+The ESP sleeps and restarts after a measurement, so Home Assistant keeps the result in helpers. The display reads them back from there.
+
+```
+Scale → ESP32 ──► sensor.wii_waage_balance_board_weight   (measurement, only there briefly)
+                         │  automation "Waage Gewicht speichern"
+                         ▼
+        input_number.waage_gewicht_1 + input_datetime.waage_letzte_messung
+                 │                               │
+                 ▼                               ▼
+       sensor.korpergewicht            LCD display on the ESP (reads both)
+       (template, long-term statistics)
+                 │
+                 ▼
+          history graph
+```
+
+| Entity | Written by | Read by |
+|---|---|---|
+| `sensor.wii_waage_balance_board_weight` | ESP (component) | automation |
+| `input_number.waage_gewicht_1` | automation | ESP display, `sensor.korpergewicht` |
+| `input_datetime.waage_letzte_messung` | automation | ESP display |
+| `sensor.korpergewicht` | template sensor (reads `waage_gewicht_1`) | history card, long-term statistics |
+| `weather.forecast_home` | weather integration | ESP display (weather page) |
+
+Good to know:
+
+- `sensor.korpergewicht` and `input_number.waage_gewicht_1` always hold the same value, because the sensor just reads the helper. In the history graph, show only `sensor.korpergewicht`, otherwise you see two identical lines (the helper has no long-term statistics, the sensor does).
+- The automation only reacts to the change `unknown → value`. The component sets it for every measurement, even for exactly the same weight. So reconnecting the ESP after the restart does not overwrite the time of the last measurement.
+- The weight is rounded to 0.1 kg (`filters: round: 1` in the ESPHome file and `round(1)` in the automation).
+- With `restore_last_values` the ESP also remembers the last value itself. The helpers still make sense: the display reads them, and `sensor.korpergewicht` provides long-term statistics.
+- After a measurement the display stays on even across the ESP restart (flag `zeige_nach_messung` in `wii-waage.yaml`). It redraws as soon as the helpers have the new value.
 
 ### Component options
 
@@ -345,6 +375,8 @@ This project builds on the work of others. Many thanks!
 - **Automatic restart** shortly after the measurement or after the disconnect, triggered from `loop()` and not from the Bluetooth callback, because the ESP crashes otherwise. Can be disabled with `restart_after_measurement: false`.
 - **Last values are kept** (weight, temperatures, battery) and survive the restart (`restore_last_values`).
 - **More robust Bluetooth handling** (suspected crash cause): up to 16 packets per `loop()`, length checks for all packets, no more `.at()` (leads to `abort()` without exceptions), L2CAP signalling only on channel 1, cleanup also when the board disconnects itself or the link drops, non-blocking receive callback, unaligned 8 byte reads removed.
+- **Home Assistant configuration in the repo** (`homeassistant/`): helpers, automation, template sensor and dashboard cards, as they run on my setup.
+- **Display:** stays on after the measurement even across the restart and redraws as soon as HA has the new value.
 - **Bug fixes:** the scheduler was a max-heap instead of a min-heap (`TaskQueue`), the 64 sample window was not filled with NaN, corner loads as `uint16_t` overflowed above 65 kg per corner, `led_pin: 0` was ignored, weight was published twice on disconnect.
 - **Usable straight from GitHub** (`external_components` with `github://`), with example configs (`wii-waage.yaml`, `examples/minimal.yaml`) and an automatic build test that regularly compiles the examples against the newest ESPHome version.
 
