@@ -171,7 +171,6 @@ wii_balance_board:
                   id(mein_lcd).backlight();
                   id(mein_lcd).update();
                   id(display_timeout).execute();
-              - script.execute: idle_sleep_timer
               # Ohne Neustart (restart_after_measurement: false) das Flag wieder löschen
               - delay: 20s
               - lambda: 'id(zeige_nach_messung) = false;'
@@ -386,3 +385,4 @@ display:
         }
         it.print(0, 3, z4);
       }
+# zeile 253    4 leerzeilen ursprünglich keine %-13s%4.1fC
