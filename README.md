@@ -138,7 +138,7 @@ Gut zu wissen:
 
 - `sensor.korpergewicht` und `input_number.waage_gewicht_1` haben immer denselben Wert, weil der Sensor nur den Helfer liest. Im Verlaufs-Diagramm daher nur `sensor.korpergewicht` anzeigen, sonst sieht man zwei gleiche Linien (der Helfer hat keine Langzeitstatistik, der Sensor schon).
 - Die Automation reagiert nur auf den Wechsel `unknown → Wert`. Den setzt die Komponente bei jeder Messung, auch bei exakt gleichem Gewicht. Das Wiederverbinden des ESP nach dem Neustart überschreibt so nicht die Uhrzeit der letzten Messung.
-- Das Gewicht wird auf 0,1 kg gerundet (`filters: round: 1` in der ESPHome-Datei und `round(1)` in der Automation).
+- Das Gewicht wird auf 2 Nachkommastellen gerundet (`filters: round: 2` in der ESPHome-Datei und `round(2)` in der Automation).
 - Mit `restore_last_values` merkt sich auch der ESP selbst den letzten Wert. Die Helfer bleiben trotzdem sinnvoll: Das Display liest sie, und `sensor.korpergewicht` bietet Langzeitstatistik.
 - Nach einer Messung bleibt das Display auch nach dem Neustart des ESP an (Flag `zeige_nach_messung` in `wii-waage.yaml`). Es zeichnet sich neu, sobald die Helfer den neuen Wert haben.
 
@@ -328,7 +328,7 @@ Good to know:
 
 - `sensor.korpergewicht` and `input_number.waage_gewicht_1` always hold the same value, because the sensor just reads the helper. In the history graph, show only `sensor.korpergewicht`, otherwise you see two identical lines (the helper has no long-term statistics, the sensor does).
 - The automation only reacts to the change `unknown → value`. The component sets it for every measurement, even for exactly the same weight. So reconnecting the ESP after the restart does not overwrite the time of the last measurement.
-- The weight is rounded to 0.1 kg (`filters: round: 1` in the ESPHome file and `round(1)` in the automation).
+- The weight is rounded to 2 decimal places (`filters: round: 2` in the ESPHome file and `round(2)` in the automation).
 - With `restore_last_values` the ESP also remembers the last value itself. The helpers still make sense: the display reads them, and `sensor.korpergewicht` provides long-term statistics.
 - After a measurement the display stays on even across the ESP restart (flag `zeige_nach_messung` in `wii-waage.yaml`). It redraws as soon as the helpers have the new value.
 

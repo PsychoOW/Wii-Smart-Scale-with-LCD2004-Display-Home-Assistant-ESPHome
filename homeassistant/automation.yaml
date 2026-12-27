@@ -29,7 +29,7 @@ actions:
     target:
       entity_id: input_number.waage_gewicht_1
     data:
-      value: "{{ trigger.to_state.state | float | round(1) }}"
+      value: "{{ trigger.to_state.state | float | round(2) }}"
   - action: input_datetime.set_datetime
     target:
       entity_id: input_datetime.waage_letzte_messung

@@ -156,7 +156,7 @@ wii_balance_board:
     id: gewicht_sensor
     state_class: measurement
     filters:
-      - round: 1   # 0,1 kg reichen; sonst landen Werte wie 102.953475952148 in Home Assistant
+      - round: 2   # 2 Nachkommastellen; sonst landen Werte wie 102.953475952148 in Home Assistant
     on_value:
       then:
         - if:
